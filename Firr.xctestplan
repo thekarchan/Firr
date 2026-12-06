@@ -1,0 +1,48 @@
+{
+  "configurations" : [
+    {
+      "id" : "AF4E53A3-F52D-4A3E-B9EF-EF728B4C1AAA",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "commandLineArgumentEntries" : [
+      {
+        "argument" : "enable-testing"
+      }
+    ],
+    "environmentVariableEntries" : [
+      {
+        "key" : "CI",
+        "value" : "$(CI)"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Firr.xcodeproj",
+      "identifier" : "DAEE38421E3DBEB100DD2966",
+      "name" : "Firr"
+    },
+    "testRepetitionMode" : "retryOnFailure"
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:Firr.xcodeproj",
+        "identifier" : "DA360DAF1E3DF137005C6F6B",
+        "name" : "FirrTests"
+      }
+    },
+    {
+      "enabled" : false,
+      "target" : {
+        "containerPath" : "container:Firr.xcodeproj",
+        "identifier" : "DA0EE7B5204657830025FC60",
+        "name" : "FirrUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

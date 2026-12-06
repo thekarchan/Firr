@@ -1,0 +1,518 @@
+"search_placeholder" = "入力して検索…";
+"clear_tooltip" = "固定されていない項目をクリアします。\n⇧を押しながら選択すると全てクリアします。";
+"clear_all_tooltip" = "全ての項目をクリアします。";
+"Any quarantined history, including its pinned items, will also be deleted. This cannot be undone." = "隔離された履歴とそのピン留め項目も削除されます。この操作は取り消せません。";
+"Unable to clear history. Try again." = "履歴を消去できませんでした。もう一度お試しください。";
+"History was cleared, but some files could not be deleted. Clear history again to retry." = "履歴を消去しましたが、一部のファイルを削除できませんでした。もう一度履歴を消去してください。";
+"about_tooltip" = "アプリケーションについての詳細を表示します。";
+"quit_tooltip" = "アプリケーションを終了します。";
+"clear" = "クリア";
+"clear_all" = "全てクリア";
+"about" = "Firrについて";
+"quit" = "終了";
+"preferences" = "設定…";
+"clear_alert_message" = "履歴をクリアしますか？";
+"clear_alert_comment" = "このアクションは元に戻すことができません。";
+"clear_alert_cancel" = "キャンセル";
+"clear_alert_confirm" = "クリア";
+"status_item_accessibility_label" = "Firr — クリップボード履歴";
+"status_item_disabled_accessibility_suffix" = "一時停止中";
+"search_clear_accessibility_label" = "検索をクリア";
+"history_item_pin_action" = "ピン留め";
+"history_item_unpin_action" = "ピン留めを外す";
+"history_item_delete_action" = "削除";
+"history_item_pinned_accessibility_value" = "ピン留め済み";
+"history_item_selected_accessibility_value" = "選択中、%d / %d";
+"history_item_image_accessibility_label_no_app" = "画像、%d×%d";
+"history_item_image_accessibility_generic" = "画像";
+"toolbar_remove_paste_stack_action" = "ペーストスタックを停止";
+
+/* Firr capture, annotation and setup */
+"Capture & OCR" = "撮影と文字認識";
+"Clipboard history" = "クリップボード履歴";
+"Turning this off stops monitoring external copies. Screenshots you take in Firr are still saved and copied." = "オフにすると他のアプリからのコピー監視を停止します。Firr で撮影した画像は引き続き保存・コピーされます。";
+"Screenshots" = "スクリーンショット";
+"Capture region" = "範囲を撮影";
+"Capture region shortcut" = "範囲撮影のショートカット";
+"Capture region now" = "今すぐ範囲を撮影";
+"Text recognition (OCR)" = "文字認識（OCR）";
+"Recognize region" = "範囲の文字を認識";
+"Recognize region shortcut" = "文字認識のショートカット";
+"Recognize region now" = "今すぐ範囲の文字を認識";
+"Recognition language" = "認識言語";
+"Automatic" = "自動";
+"English" = "英語";
+"Recognition runs locally on demand. Screenshot text is indexed for history search." = "必要なときだけこの Mac で認識します。画像内の文字は履歴の検索に使えます。";
+"Recognizing text…" = "文字を認識中…";
+"Copy recognized text" = "認識した文字をコピー";
+"Screen Recording allowed" = "画面収録は許可済み";
+"Screen Recording required" = "画面収録の許可が必要";
+"Open System Settings" = "システム設定を開く";
+"Allow Screen Recording" = "画面収録を許可";
+"Firr needs Screen Recording access to capture a region for screenshots or on-device text recognition. It captures only when you request it and never records video. Enable Firr in System Settings → Privacy & Security → Screen Recording, then try again." = "範囲の撮影と画面上の文字認識には、画面収録の許可が必要です。Firr は操作したときだけ撮影し、動画は録画しません。システム設定 → プライバシーとセキュリティ → 画面収録で Firr を許可してから、もう一度お試しください。";
+"Continue" = "続ける";
+"Cancel" = "キャンセル";
+"OK" = "OK";
+"Drag to select a region · Esc to cancel" = "ドラッグして範囲を選択 · Esc でキャンセル";
+"Screenshot saved and copied." = "画像を保存してコピーしました。";
+"Text saved and copied." = "文字を保存してコピーしました。";
+"No text found in this region." = "この範囲には文字が見つかりませんでした。";
+"Text recognition failed" = "文字認識に失敗しました";
+"The display arrangement changed. Select the region again." = "画面の配置が変わりました。範囲を選び直してください。";
+"Unable to create the screenshot." = "スクリーンショットを作成できませんでした。";
+"Unable to read this image." = "この画像を読み込めませんでした。";
+"The image storage location is unavailable." = "画像の保存先を利用できません。";
+"Unable to save this image." = "この画像を保存できませんでした。";
+"Press shortcut…" = "ショートカットを押してください…";
+"Record shortcut" = "ショートカットを設定";
+"Shortcut unavailable" = "このショートカットは使えません";
+"Select" = "選択";
+"Select annotation" = "移動";
+"Arrow" = "矢印";
+"Rectangle" = "長方形";
+"Line" = "直線";
+"Text" = "テキスト";
+"Text annotation" = "テキスト";
+"Highlighter" = "蛍光ペン";
+"Blur" = "ぼかし";
+"Pixelate" = "モザイク";
+"Step" = "番号";
+"Step marker" = "番号マーカー";
+"Circle" = "円";
+"Erase" = "消去";
+"Crop" = "切り抜き";
+"OCR" = "OCR";
+"Add screenshot" = "スクリーンショットを追加";
+"Save" = "保存";
+"Copy" = "コピー";
+"Undo" = "取り消す";
+"Redo" = "やり直す";
+"Flip" = "反転";
+"More" = "その他";
+"Blur Text" = "テキストをぼかす";
+"Erase Text" = "テキストを消去";
+"Tab to copy" = "Tab でコピー";
+"Image size" = "画像サイズ";
+"Zoom" = "ズーム";
+"Zoom In" = "拡大";
+"Zoom Out" = "縮小";
+"Fit window" = "ウインドウに合わせる";
+"Presets" = "プリセット";
+"More tools" = "その他のツール";
+"Flip image" = "画像を反転";
+"Rotate image" = "画像を回転";
+"Delete annotation" = "注釈を削除";
+"Move annotation" = "注釈を移動";
+"Change annotation style" = "注釈のスタイルを変更";
+"Unable to render annotations." = "注釈を描画できませんでした。";
+"Annotation canvas" = "注釈キャンバス";
+"Drag to draw. Select a mark to move or delete it. Escape cancels the current action." = "ドラッグして描画し、選択して移動や削除ができます。Escで操作を解除し、もう一度押すとコピーして閉じます。";
+"Enter annotation text" = "注釈のテキストを入力";
+"Annotation text" = "注釈テキスト";
+"Firr — Annotate image" = "Firr — 画像に注釈を追加";
+"Annotated image saved to history and copied." = "注釈付きの画像を履歴に保存してコピーしました。";
+"Annotated image saved." = "注釈付きの画像を保存しました。";
+"Discard unsaved annotations?" = "未保存の注釈を破棄しますか？";
+"Your original image is unchanged. Copy or save the annotations before closing to keep them." = "元の画像は変わりません。注釈を残すには、閉じる前にコピーまたは保存してください。";
+"Keep editing" = "編集を続ける";
+"Discard changes" = "変更を破棄";
+"Annotation color" = "注釈の色";
+"Fill color" = "塗りつぶしの色";
+"No fill" = "塗りつぶしなし";
+"No border" = "枠線なし";
+"Rainbow" = "レインボー";
+"Stroke width" = "線の太さ";
+"Thin" = "細い";
+"Medium" = "標準";
+"Thick" = "太い";
+"Extra thick" = "とても太い";
+"Undo annotation" = "注釈を取り消す";
+"Redo annotation" = "注釈をやり直す";
+"Drag to annotate · Select to move · Delete to remove" = "ドラッグで注釈 · 選択して移動 · Delete で削除";
+"Copy text" = "文字をコピー";
+"Close editor" = "編集画面を閉じる";
+"Save PNG…" = "PNG を保存";
+"Copy image" = "画像をコピー";
+"Open editor after screenshot" = "撮影後に編集画面を開く";
+"Image annotation" = "画像への注釈";
+"Edit images from their history menu or preview. Copied images never open the editor automatically." = "履歴のメニューやプレビューから画像を編集できます。コピーした画像で編集画面が自動的に開くことはありません。";
+"Edit annotations…" = "注釈を編集…";
+"Recognition cancelled." = "認識をキャンセルしました。";
+"Red" = "赤";
+"Orange" = "オレンジ";
+"Yellow" = "黄";
+"Green" = "緑";
+"Blue" = "青";
+"Black" = "黒";
+"White" = "白";
+"Custom color…" = "カスタムカラー…";
+"Crop image" = "画像を切り抜く";
+"Image frame" = "画像のフレーム";
+"Padding" = "余白";
+"Image border" = "画像の枠線";
+"Image shadow" = "画像の影";
+"Reset crop" = "切り抜きをリセット";
+"Change image frame" = "画像のフレームを変更";
+
+"Capture current screen" = "現在の画面を撮影";
+"Capture window" = "ウインドウを撮影";
+"Capture screen shortcut" = "画面撮影のショートカット";
+"Capture window shortcut" = "ウインドウ撮影のショートカット";
+"Capture screen now" = "今すぐ画面を撮影";
+"Capture window now" = "今すぐウインドウを撮影";
+"Repeat last capture" = "前回のキャプチャを繰り返す";
+"Repeat last capture shortcut" = "前回のキャプチャのショートカット";
+"Repeat last capture now" = "今すぐ前回のキャプチャを繰り返す";
+"Capture delay" = "キャプチャ遅延";
+"None" = "なし";
+"3 seconds" = "3秒";
+"5 seconds" = "5秒";
+"10 seconds" = "10秒";
+"Screen capture uses the display under the pointer. Window capture uses the macOS window picker." = "画面撮影ではポインタのある画面を撮影します。ウインドウ撮影には macOS のウインドウ選択画面を使います。";
+"After screenshot" = "撮影後の操作";
+"Open editor" = "編集画面を開く";
+"Copy only" = "コピーのみ";
+"Every screenshot is saved in history and copied. Save PNG lets you choose a file location; cancelling keeps the history item." = "撮影した画像はすべて履歴に保存され、コピーされます。PNG 保存では保存先を選べます。キャンセルしても履歴には残ります。";
+"Screenshot saved to file and copied." = "画像をファイルに保存してコピーしました。";
+"Allow automatic paste" = "自動貼り付けを許可";
+"Automatic paste needs Accessibility access. Clipboard history and screenshots work without it. You can always paste manually with ⌘V." = "自動貼り付けにはアクセシビリティの許可が必要です。クリップボード履歴と撮影は許可なしで使えます。⌘V で手動で貼り付けることもできます。";
+"Open Accessibility Settings" = "アクセシビリティ設定を開く";
+"Automatic paste allowed" = "自動貼り付けは許可済み";
+"Automatic paste not allowed" = "自動貼り付けは未許可";
+"Automatic paste not allowed. Paste manually with ⌘V." = "自動貼り付けが許可されていません。⌘V で手動で貼り付けてください。";
+"Set up Firr" = "Firr の設定";
+"Setup progress" = "設定の進行状況";
+"Step %lld of %lld" = "ステップ %lld / %lld";
+"Install" = "インストール";
+"Permissions" = "アクセス許可";
+"Ready" = "完了";
+"Screen recording" = "画面収録";
+"Required" = "必須";
+"Optional" = "任意";
+"Granted" = "許可済み";
+"Used only for screenshots and on-screen text." = "スクリーンショットおよび画面上のテキスト認識にのみ使用されます。";
+"Firr does not record video." = "Firr は動画を録画しません。";
+"Allow screen recording" = "画面収録を許可";
+"Automatic paste" = "自動貼り付け";
+"Needs Accessibility access, which macOS only grants manually. Clipboard history and screenshots work without it." = "アクセシビリティのアクセス権が必要です（macOS 設定で手動で許可する必要があります）。クリップボード履歴とスクリーンショットはこの権限がなくても動作します。";
+"Later" = "あとで設定";
+"Back" = "戻る";
+"Start using Firr" = "Firr を使い始める";
+"Launch at login" = "ログイン時に実行";
+"Automatically starts Firr whenever you log in to your Mac." = "Mac へのログイン時に Firr を自動起動し、常駐させます。";
+"Copy, capture, annotate." = "コピー、撮影、注釈。";
+"Find copied text and images in your clipboard history." = "コピーした文字や画像をクリップボード履歴から探せます。";
+"Capture a region, a screen or a window, then edit or save it." = "範囲、画面、ウインドウを撮影して、編集または保存できます。";
+"Copy text from images with on-device recognition." = "この Mac の文字認識で、画像内の文字をコピーできます。";
+"Firr processes your history and images on this Mac. No account, cloud upload or telemetry is required." = "Firr はこの Mac で履歴と画像を処理します。アカウント、クラウドへのアップロード、利用状況の送信は不要です。";
+"Use the Firr menu bar icon to open history. Press ⌘Q to quit." = "メニューバーの Firr アイコンから履歴を開けます。⌘Q で終了します。";
+"Choose your permissions" = "アクセス許可を選ぶ";
+"You can finish setup now and grant access when you first use a feature." = "今は設定だけを済ませ、機能を初めて使うときに許可することもできます。";
+"Screen Recording is used only for screenshots and screen text recognition. Firr does not record video." = "画面収録の許可は撮影と画面上の文字認識だけに使います。Firr は動画を録画しません。";
+"Open Screen Recording Settings" = "画面収録の設定を開く";
+"Make it yours" = "使いやすいショートカットに";
+"Press Escape to cancel recording or Delete to clear a shortcut. Screen and window shortcuts start unassigned." = "Esc で入力をキャンセル、Delete でショートカットを消去できます。画面・ウインドウ撮影のショートカットは最初は未設定です。";
+"Change capture output, language and module switches in Settings → Capture & OCR." = "設定 → 撮影と文字認識で、撮影後の操作、認識言語、各機能のオン・オフを変更できます。";
+"Recognition runs on this Mac. The first request may take longer while macOS prepares recognition." = "文字認識はこの Mac で行います。初回は macOS が認識の準備をするため、時間がかかることがあります。";
+"Cancel recognition" = "認識をキャンセル";
+
+/* OCR worker lifecycle */
+"Cancel all recognition" = "すべての認識をキャンセル";
+"Unable to recognize text. Try again." = "テキストを認識できません。もう一度お試しください。";
+
+"This shortcut could not be registered. Choose another shortcut." = "このショートカットを登録できませんでした。別の組み合わせを選択してください。";
+
+/* Screenshot and editable canvas interactions */
+"Recognize selection" = "選択範囲を認識";
+"Pick color" = "色を抽出";
+"Pick color from screen" = "画面から色を抽出";
+"Save to folder and copy" = "フォルダに保存してコピー";
+"Screenshot folder" = "スクリーンショットの保存先";
+"Not selected" = "未選択";
+"Choose folder…" = "フォルダを選択…";
+"Editor captures enter history only when exported. Taking a new capture opens a new canvas." = "編集用の撮影は書き出し時に履歴に保存されます。再度撮影すると新しいキャンバスが開きます。";
+"Scrolling capture" = "スクロール撮影";
+"Unable to align these frames. Scroll less and try again." = "画像を整列できません。スクロール量を減らして再試行してください。";
+"No new content. Scroll down and add another frame." = "新しい内容がありません。下にスクロールして追加してください。";
+"Scroll down in the selected area, then add a frame. Keep some previous content visible." = "選択範囲内で下にスクロールし、画像を追加してください。前の内容が一部見えるようにしてください。";
+"Add frame" = "画像を追加";
+"Done" = "完了";
+"Cut break" = "改行を削除";
+"Text copied to the clipboard" = "テキストをコピーしました";
+"Recognized text saved to history" = "認識結果を履歴に保存しました";
+"Copy corrected text" = "修正したテキストをコピー";
+"Correct text" = "テキストを修正";
+"Open in Browser" = "ブラウザで開く";
+"Unable to open the website." = "Webサイトを開けませんでした。";
+"Restore unfinished canvases?" = "未完了のキャンバスを復元しますか？";
+"Restore" = "復元";
+"Discard" = "破棄";
+"Drag to select text to recognize." = "認識するテキストの範囲をドラッグしてください。";
+"Add one image at a time." = "画像は一度に1枚追加してください。";
+"Unable to copy to the clipboard. Try again." = "クリップボードにコピーできません。再試行してください。";
+"Image too large. Reduce the canvas size and try again." = "画像が大きすぎます。キャンバスを小さくして再試行してください。";
+"Canvas background" = "キャンバスの背景";
+"Transparent background" = "透明な背景";
+"Enlarge selection" = "選択範囲を拡大";
+"Shrink selection" = "選択範囲を縮小";
+"Rotate left" = "左に回転";
+"Rotate right" = "右に回転";
+"Bring to front" = "最前面へ移動";
+"Send to back" = "最背面へ移動";
+"Fit" = "ウインドウに合わせる";
+"Delete selection" = "選択範囲を削除";
+"Move selection" = "選択範囲を移動";
+"Add image" = "画像を追加";
+"Transform selection" = "選択範囲を変形";
+"Reorder selection" = "重なり順を変更";
+"Edit text" = "テキストを編集";
+"Edit canvas" = "キャンバスを編集";
+
+/* Screenshot and editable canvas interactions */
+"Retry saving screenshot" = "スクリーンショットの保存を再試行";
+
+/* Screenshot and editable canvas interactions */
+"Selection actions" = "選択項目の操作";
+
+"Add break" = "改行を戻す";
+
+"Recognized text" = "認識したテキスト";
+
+"Image Blur" = "画像のぼかし";
+"Flip Horizontal" = "水平方向に反転";
+"Flip Vertical" = "垂直方向に反転";
+"Rotate 90° Clockwise" = "時計回りに 90° 回転";
+"Rotate 90° Counterclockwise" = "反時計回りに 90° 回転";
+"Intensity: %d" = "強度：%d";
+"Back to tools" = "ツールに戻る";
+"More tools and style" = "その他のツールとスタイル";
+"Scan text" = "テキストを認識";
+"Step tag" = "番号タグ";
+"Eyedropper" = "スポイト";
+"Tools" = "ツール";
+"Canvas" = "キャンバス";
+"Fill canvas" = "キャンバスを塗りつぶす";
+"Fit canvas to image" = "キャンバスを画像に合わせる";
+"Shortcuts & Actions" = "ショートカットと操作";
+"Capture Options" = "キャプチャオプション";
+"Permissions & Setup" = "アクセス許可と初期設定";
+"Setup Guide" = "セットアップガイド";
+
+"Hold ⌘Q to quit" = "長押し ⌘Q で終了";
+
+
+"Multiple" = "複数";
+
+"Text format" = "テキスト書式";
+
+"Font size" = "文字サイズ";
+
+"Return: new line · ⌘Return / Esc: submit" = "Return：改行 · ⌘Return / Esc：確定";
+
+"Enter a positive step number." = "正の整数を入力してください。";
+
+"Click to copy" = "クリックでコピー";
+
+"Copy region as PNG" = "選択範囲を PNG としてコピー";
+
+"Copy objects as PNG" = "オブジェクト全体を PNG としてコピー";
+
+"Copy canvas as PNG" = "キャンバス全体を PNG としてコピー";
+
+"Duplicate editable objects" = "編集可能なオブジェクトを複製";
+
+/* Canvas storage and resource limits */
+"Canvas storage is full. Remove unneeded image history before trying again." = "キャンバスの保存容量がいっぱいです。不要な画像履歴を削除してから再試行してください。";
+"This canvas was saved by a newer version of Firr. Update Firr to edit it." = "このキャンバスは新しいバージョンの Firr で保存されています。編集するには Firr を更新してください。";
+"The editable canvas could not be read. The original image is still available." = "編集可能なキャンバスを読み込めませんでした。元の画像は引き続き利用できます。";
+"Close a canvas before opening another. Up to 8 canvases can be open at once." = "新しいキャンバスを開く前に、いずれかを閉じてください。同時に開けるキャンバスは 8 個までです。";
+
+"Rounded rectangle" = "角丸長方形";
+"Ellipse" = "楕円";
+"Shape" = "図形";
+
+"Spotlight" = "スポットライト";
+
+"Free draw" = "フリーハンド";
+
+"Remove effect" = "効果を削除";
+
+/* Region translation */
+"Translate region" = "範囲を認識して翻訳";
+"Translate region now" = "今すぐ認識して翻訳";
+"Translation target language" = "翻訳先の言語";
+"Automatic (Chinese ↔ English)" = "自動（中国語 ↔ 英語）";
+"Original" = "原文";
+"Translation" = "翻訳";
+"Copy Original" = "原文をコピー";
+"Copy Translation" = "翻訳をコピー";
+"Translation copied to the clipboard" = "翻訳をクリップボードにコピーしました";
+"Original text copied to the clipboard" = "原文をクリップボードにコピーしました";
+"Translation saved to history" = "翻訳を履歴に保存しました";
+"Translation saved and copied." = "翻訳を保存してコピーしました。";
+"Unable to translate text. Check system language settings and try again." = "テキストを翻訳できません。システムの言語設定を確認してもう一度お試しください。";
+
+/* Offline privacy redaction */
+"Redact faces" = "顔をぼかす";
+"Redact chat avatars" = "チャットのアバターをぼかす";
+"Find avatars using selected example" = "選択した例からアバターを検索";
+"No candidates found. Drag a region to add one manually." = "候補がありません。範囲をドラッグして追加できます。";
+"Review every region. Orange candidates need confirmation. Drag to adjust or add regions." = "各領域を確認してください。オレンジの候補は確認が必要です。ドラッグで調整・追加できます。";
+"Adjust region %d" = "領域 %d を調整";
+"Redaction style" = "ぼかしスタイル";
+"Intensity" = "強度";
+"Detecting…" = "検出中…";
+"Add region" = "領域を追加";
+"Apply redaction" = "ぼかしを適用";
+"Apply or cancel redaction review before exporting." = "書き出す前に、ぼかしの確認を適用またはキャンセルしてください。";
+
+/* Local sensitive-information redaction */
+"Redact sensitive information" = "機密情報をマスク";
+"%d sensitive regions selected" = "機密領域 %d 件を選択中";
+"Redacting in %d s" = "%d 秒後にマスク";
+"No regions selected" = "選択領域なし";
+"Countdown paused" = "カウントダウン一時停止";
+"Click orange regions to exclude or restore them. Activity restarts the five-second countdown." = "オレンジ色の領域をクリックして選択を切り替えます。操作すると5秒のカウントダウンが再開します。";
+"%d text fragments could not be located safely. Redact them manually." = "%d 件の文字を安全に特定できませんでした。手動でマスクしてください。";
+"Resume sensitive review" = "機密情報の確認を再開";
+"Redact now" = "今すぐマスク";
+"Sensitive text could not be located safely. Please redact it manually." = "機密文字を安全に特定できませんでした。手動でマスクしてください。";
+"No sensitive information found." = "機密情報は見つかりませんでした。";
+
+"Ruler" = "定規";
+
+"Measure distance" = "距離を測定";
+
+"Distance (px)" = "距離（px）";
+
+"Enter a non-negative distance in px." = "0以上の有限のピクセル距離を入力してください。";
+
+"Edit arrow" = "矢印を編集";
+
+"Delete node" = "ノードを削除";
+
+"Hold to configure" = "長押しで設定";
+"⌘-click or hold to configure" = "⌘クリックまたは長押しで設定";
+
+"Tool settings" = "ツール設定";
+
+"⌘Return: new line · Return / Esc: submit" = "⌘Return：改行 · Return / Esc：確定";
+
+"Recognizing…" = "認識中…";
+
+"Install the required system translation languages, then try again." = "必要なシステム翻訳言語をインストールしてから、もう一度お試しください。";
+
+"System Settings → General → Language & Region → Translation Languages" = "システム設定 → 一般 → 言語と地域 → 翻訳言語";
+
+"Settings recovered after a window error." = "エラーが発生した設定ウインドウを復元しました。";
+
+"Capture" = "キャプチャ";
+
+"Show more" = "全文を表示";
+
+"Show less" = "折りたたむ";
+
+"No faces found." = "顔が検出されませんでした。";
+
+"No chat avatars found." = "チャットのアバターが検出されませんでした。";
+
+"OCR line breaks" = "OCR の改行";
+
+"Line break mode" = "改行モード";
+
+"Auto" = "Auto";
+
+"Keep physical lines" = "元の改行を維持";
+
+"Natural flow" = "自然なレイアウト";
+
+"Keep line breaks" = "改行を保持";
+
+"Remove line breaks" = "改行を削除";
+
+"First recognition may take longer. Still processing…" = "初回の認識には時間がかかる場合があります。処理を続けています…";
+
+"Window on top" = "ウインドウの最前面表示";
+
+"While using Firr" = "Firrの使用中";
+
+"Always on top" = "常に最前面";
+
+"Keep window on top" = "ウインドウを最前面に固定";
+
+"Stop keeping window on top" = "最前面の固定を解除";
+
+"Zoom scroll direction" = "ズームスクロール方向";
+
+"Scroll up to zoom in" = "上にスクロールして拡大";
+
+"Scroll up to zoom out" = "上にスクロールして縮小";
+
+"Magnifier" = "拡大鏡";
+
+"Magnification" = "拡大倍率";
+
+// Toolbar customization
+"Edit toolbar" = "ツールバーを編集";
+"Choose resident tools. Drag rows to reorder tools and separators." = "常時表示するツールを選択し、行をドラッグしてツールと区切り線を並べ替えます。";
+"Keep in toolbar" = "常時表示";
+"Keep %@ in toolbar" = "%@をツールバーに常時表示";
+"Separator" = "区切り線";
+"Move up" = "上へ移動";
+"Move down" = "下へ移動";
+"Restore defaults" = "デフォルトに戻す";
+"Shapes" = "図形";
+"Selected" = "選択済み";
+
+"Copied to clipboard" = "クリップボードにコピーしました";
+
+"Local diagnostics" = "ローカル診断";
+
+"Record errors and memory diagnostics" = "エラーとメモリ診断を記録";
+
+"Keep the last 30 days locally. Clipboard contents, recognized text and screenshots are not recorded." = "直近30日間の記録をこのMacに保存します。クリップボードの内容、認識したテキスト、スクリーンショットは記録しません。";
+
+"Export diagnostics…" = "診断記録を書き出す…";
+
+"Exporting diagnostics…" = "診断記録を書き出しています…";
+
+"Diagnostics exported." = "診断記録を書き出しました。";
+
+"Unable to export diagnostics. Try another location." = "診断記録を書き出せません。別の保存先を選んでください。";
+
+/* Save annotated image to Photos */
+"Save to Photos" = "写真に保存";
+"Saving to Photos…" = "写真に保存中…";
+"Saved to Photos." = "写真に保存しました。";
+"Photos is unavailable. Save the image to a file instead." = "写真を利用できません。画像をファイルに保存してください。";
+"Unable to save to Photos. Try again or save to a file." = "写真に保存できません。再試行するかファイルに保存してください。";
+"Saved to Photos, but unable to add it to history." = "写真に保存しましたが、履歴に追加できませんでした。";
+"Photos has not confirmed saving. Check Photos before trying again." = "写真から保存の確認がありません。再試行する前に写真を確認してください。";
+
+"Paste and Search" = "ペーストして検索";
+"No browsers available" = "利用可能なブラウザがありません";
+"Allow Firr in Accessibility to paste and search in a browser." = "ブラウザにペーストして検索するには、アクセシビリティで Firr を許可してください。";
+"Could not focus the browser's address field. Try again." = "ブラウザのアドレス欄にフォーカスできませんでした。もう一度お試しください。";
+"No text to search." = "検索するテキストがありません。";
+
+/* Startup Home */
+"Minimalist clipboard history and instant capture" = "シンプルでネイティブなクリップボード履歴と画面キャプチャ";
+"Runs silently in the background, ready whenever you need it." = "常に待機。バックグラウンドで静かに動作し、手動起動は不要です。";
+"Firr will start silently in the menu bar on login." = "ログイン時にメニューバーで静かに起動します。";
+"Enable" = "有効にする";
+"Enabled" = "有効";
+"Clipboard History" = "クリップボード履歴";
+"Screen Capture" = "画面キャプチャ";
+"100% Local" = "100% ローカルプライバシー";
+"On-device" = "オンデバイス";
+"Try Firr" = "Firr を試す";
+
+
+"Distance and unit" = "距離と単位";
+"Enter a non-negative distance and unit, e.g. 12.5 cm." = "0 以上の距離と単位を入力してください（例：12.5 cm）。";
+
+"Image repair is in progress. Please try again when it finishes." = "画像を修復中です。完了してからもう一度お試しください。";
+
+"Arrow style" = "矢印のスタイル";
+"Line arrow" = "線矢印";
+"Tapered arrow" = "テーパー矢印";

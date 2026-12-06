@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # The project targets the macOS 27 SDK / Swift 6 toolchain; pick a runner image
+    # whose default Xcode can build it.
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      SIGNING_OFF: CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Lint strings (syntax and duplicate keys)
+        run: |
+          set -euo pipefail
+          find Firr -name '*.strings' -print0 | xargs -0 -n1 plutil -lint >/dev/null
+          python3 - <<'EOF'
+          import glob, re, sys
+          rx = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*=', re.M)
+          bad = []
+          for path in glob.glob('Firr/**/*.strings', recursive=True):
+              keys = rx.findall(open(path, encoding='utf-8').read())
+              dups = sorted({k for k in keys if keys.count(k) > 1})
+              if dups:
+                  bad.append(f'{path}: {dups}')
+          if bad:
+              print('Duplicate keys found:\n' + '\n'.join(bad))
+              sys.exit(1)
+          EOF
+
+      - name: Build (Debug)
+        run: xcodebuild -project Firr.xcodeproj -scheme Firr -configuration Debug build $SIGNING_OFF
+
+      # Always restrict to FirrTests: running UI tests unsigned corrupts FirrUITests-Runner.
+      - name: Unit tests (Debug)
+        run: |
+          xcodebuild -project Firr.xcodeproj -scheme Firr test \
+            -destination 'platform=macOS,arch=arm64' \
+            -only-testing:FirrTests $SIGNING_OFF
+
+      # Compile-only check that the tests still build against optimized code (catches
+      # `#if DEBUG` drift). Never *run* Release tests: test-mode detection is DEBUG-only,
+      # so the host app would use real preferences and history. Testability is enabled
+      # here only, so the shipped Release binary is unchanged.
+      - name: Unit tests build (Release, compile only)
+        run: |
+          xcodebuild -project Firr.xcodeproj -scheme Firr build-for-testing \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            ENABLE_TESTABILITY=YES $SIGNING_OFF

@@ -1,0 +1,7 @@
+project: Firr.xcodeproj
+retain_objc_accessible: true
+schemes:
+- Firr
+targets:
+- Firr
+- FirrOCRWorker

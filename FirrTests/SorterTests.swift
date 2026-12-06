@@ -1,0 +1,71 @@
+import XCTest
+@testable import Firr
+
+@MainActor
+class SorterTests: XCTestCase {
+  let savedPinOrder = Preferences[.pinOrder]
+  let savedPinTo = Preferences[.pinTo]
+  let sorter = Sorter()
+
+  var item1: HistoryItem!
+  var item2: HistoryItem!
+  var item3: HistoryItem!
+
+  override func setUp() async throws {
+    try await super.setUp()
+    item1 = historyItem(value: "foo", firstCopiedAt: -300, lastCopiedAt: -100, numberOfCopies: 3)
+    item2 = historyItem(value: "bar", firstCopiedAt: -400, lastCopiedAt: -300, numberOfCopies: 2)
+    item3 = historyItem(value: "bar", firstCopiedAt: -200, lastCopiedAt: -200, numberOfCopies: 1)
+    Preferences[.pinOrder] = PinOrder()
+  }
+
+  override func tearDown() {
+    super.tearDown()
+    Preferences[.pinOrder] = savedPinOrder
+    Preferences[.pinTo] = savedPinTo
+  }
+
+  func testSortByLastCopiedAt() {
+    XCTAssertEqual(sorter.sort([item1, item2, item3], by: .lastCopiedAt), [item1, item3, item2])
+  }
+
+  func testSortByFirstCopiedAt() {
+    XCTAssertEqual(sorter.sort([item1, item2, item3], by: .firstCopiedAt), [item3, item1, item2])
+  }
+
+  func testSortByNumberOfCopies() {
+    XCTAssertEqual(sorter.sort([item1, item2, item3], by: .numberOfCopies), [item1, item2, item3])
+  }
+
+  func testSortByPinToTop() {
+    Preferences[.pinTo] = .top
+
+    item1.pin = "a"
+    item3.pin = "b"
+    XCTAssertEqual(sorter.sort([item1, item2, item3], by: .lastCopiedAt), [item1, item3, item2])
+  }
+
+  func testSortByPinToBottom() {
+    Preferences[.pinTo] = .bottom
+
+    item1.pin = "a"
+    item3.pin = "b"
+    XCTAssertEqual(sorter.sort([item1, item2, item3], by: .lastCopiedAt), [item2, item1, item3])
+  }
+
+  private func historyItem(
+    value: String,
+    firstCopiedAt: Int,
+    lastCopiedAt: Int,
+    numberOfCopies: Int
+  ) -> HistoryItem {
+    let contents = [HistoryItemContent(type: "", value: value.data(using: .utf8)!)]
+    let item = HistoryItem()
+    Storage.shared.context.insert(item)
+    item.contents = contents
+    item.firstCopiedAt = Date(timeIntervalSinceNow: TimeInterval(firstCopiedAt))
+    item.lastCopiedAt = Date(timeIntervalSinceNow: TimeInterval(lastCopiedAt))
+    item.numberOfCopies = numberOfCopies
+    return item
+  }
+}

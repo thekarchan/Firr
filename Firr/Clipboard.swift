@@ -1,0 +1,494 @@
+import AppKit
+
+#if DEBUG
+/// Fixed metadata for isolated native UI tests; never reads clipboard payloads.
+@MainActor enum UITestState {
+  struct Input {
+    let command: String
+    let modifiers: UInt
+    let marked: Bool
+  }
+  private static var ready = false
+  private static var changeCount = -1
+  private static var sequence: UInt64 = 0
+  private static var command = "none"
+  private static var modifiers: UInt = 0
+  private static var marked = false
+
+  static func clipboard(ready: Bool, changeCount: Int) {
+    self.ready = ready; self.changeCount = changeCount; publish()
+  }
+
+  static func capture(_ event: NSEvent) -> Input? {
+    guard AppEnvironment.current.mode == .uiTests, event.type == .keyDown else { return nil }
+    return Input(command: String(describing: KeyChord(event)),
+      modifiers: event.modifierFlags.intersection([.command, .control, .option, .shift]).rawValue,
+      marked: (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true)
+  }
+
+  static func delivered(_ input: Input?) {
+    guard let input else { return }
+    sequence &+= 1; command = input.command
+    modifiers = input.modifiers; marked = input.marked
+    publish()
+  }
+
+  static func publish() {
+    guard AppEnvironment.current.mode == .uiTests,
+          let name = ProcessInfo.processInfo.environment["FIRR_UI_TEST_PASTEBOARD"],
+          name.hasPrefix("local.Firr.uitests.") else { return }
+    let state = AppState.shared
+    let payload: [String: Any] = ["ready": ready, "changeCount": changeCount,
+      "pid": ProcessInfo.processInfo.processIdentifier, "bundleID": Bundle.main.bundleIdentifier ?? "",
+      "sequence": sequence, "command": command, "modifiers": modifiers, "marked": marked,
+      "historyOpen": !state.popup.isClosed(),
+      "historyVisible": state.appDelegate?.panel?.isVisible == true,
+      "historyKey": !state.popup.isClosed() && NSApp.keyWindow === state.appDelegate?.panel,
+      "generation": state.popup.presentationGeneration, "searching": state.history.isSearching,
+      "queryLength": state.history.searchQuery.utf16.count,
+      "firstHighlighted": state.navigator.isFirstItemHighlighted,
+      "nativeStatus": state.appDelegate?.uiTestStatusState ?? ["launchPrepared": false],
+      "selectedRow": state.history.items.firstIndex(where: { $0.id == state.navigator.leadSelection }) ?? -1]
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+          let text = String(data: data, encoding: .utf8) else { return }
+    let board = NSPasteboard(name: .init(name + ".state"))
+    board.clearContents(); board.setString(text, forType: .string)
+  }
+}
+#endif
+
+class Clipboard {
+  enum Failure: LocalizedError {
+    case cannotCopy
+    var errorDescription: String? { NSLocalizedString("Unable to copy to the clipboard. Try again.", comment: "") }
+  }
+  static let shared = Clipboard()
+
+  typealias OnNewCopyHook = (HistoryItem) -> Void
+
+  private var onNewCopyHooks: [OnNewCopyHook] = []
+  var changeCount: Int
+
+  static let defaultPasteboard: NSPasteboard = {
+    #if !DEBUG
+    if Bundle.main.bundleIdentifier?.hasPrefix("local.Firr") == true && CommandLine.arguments.contains("isolate-pasteboard") {
+      return NSPasteboard(name: .init("local.Firr.tests.\(ProcessInfo.processInfo.processIdentifier)"))
+    }
+    #endif
+    #if DEBUG
+    if AppEnvironment.current.isTesting,
+       let name = ProcessInfo.processInfo.environment["FIRR_UI_TEST_PASTEBOARD"],
+       name.hasPrefix("local.Firr.uitests.") {
+      return NSPasteboard(name: .init(name))
+    }
+    // Explicit validation launches can exercise capture without touching the
+    // user's general pasteboard or another clipboard manager's history.
+    if AppEnvironment.current.isRunningUnitTests || CommandLine.arguments.contains("isolate-pasteboard") ||
+        Bundle.main.bundleIdentifier?.hasPrefix("local.Firr") == true {
+      return NSPasteboard(name: .init("local.Firr.tests.\(ProcessInfo.processInfo.processIdentifier)"))
+    }
+    #endif
+    return .general
+  }()
+  var currentChangeCount: Int { pasteboard.changeCount }
+  private let pasteboard: NSPasteboard
+  private let frontmostBundleIdentifier: () -> String?
+  private let workspaceNotifications: NotificationCenter
+  private var workspaceObservers: [NSObjectProtocol] = []
+  private var lastFrontmostBundleIdentifier: String?
+  private var cachedIgnorePatterns: [String] = []
+  private var cachedIgnoreRegexes: [NSRegularExpression] = []
+
+  private var timer: Timer?
+  var isMonitoring: Bool { timer != nil }
+
+  private let dynamicTypePrefix = "dyn."
+  private let microsoftSourcePrefix = "com.microsoft.ole.source."
+  private let supportedTypes: Set<NSPasteboard.PasteboardType> = [
+    .fileURL,
+    .html,
+    .png,
+    .rtf,
+    .string,
+    .tiff
+  ]
+  private let ignoredTypes: Set<NSPasteboard.PasteboardType> = [
+    .autoGenerated,
+    .concealed,
+    .transient
+  ]
+  private let unpersistableTypes: Set<NSPasteboard.PasteboardType> = [
+    .appleWebArchive,
+    .safariWebArchve
+  ]
+
+  private var enabledTypes: Set<NSPasteboard.PasteboardType> { Preferences[.enabledPasteboardTypes] }
+  private var disabledTypes: Set<NSPasteboard.PasteboardType> { supportedTypes.subtracting(enabledTypes) }
+
+  private var sourceApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+  init(pasteboard: NSPasteboard = Clipboard.defaultPasteboard,
+       frontmostBundleIdentifier: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
+       workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+    self.pasteboard = pasteboard
+    self.frontmostBundleIdentifier = frontmostBundleIdentifier
+    self.workspaceNotifications = workspaceNotifications
+    changeCount = pasteboard.changeCount
+  }
+
+  func onNewCopy(_ hook: @escaping OnNewCopyHook) {
+    onNewCopyHooks.append(hook)
+  }
+
+  func clearHooks() {
+    onNewCopyHooks = []
+  }
+
+  func start() {
+    guard timer == nil else { return }
+    let interval = Preferences[.clipboardCheckInterval]
+    guard interval.isFinite, interval > 0 else { return }
+    changeCount = pasteboard.changeCount
+    lastFrontmostBundleIdentifier = frontmostBundleIdentifier()
+    timer = Timer.scheduledTimer(
+      timeInterval: interval,
+      target: self,
+      selector: #selector(checkForChangesInPasteboard),
+      userInfo: nil,
+      repeats: true
+    )
+    timer?.tolerance = interval * 0.1
+    for name in [NSWorkspace.didDeactivateApplicationNotification, NSWorkspace.didActivateApplicationNotification] {
+      workspaceObservers.append(workspaceNotifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.pollPasteboard(refreshSource: true)
+        }
+      })
+    }
+    publishUITestReadiness(readCount: changeCount)
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+    workspaceObservers.forEach(workspaceNotifications.removeObserver)
+    workspaceObservers.removeAll()
+    lastFrontmostBundleIdentifier = nil
+    publishUITestReadiness(readCount: changeCount)
+  }
+
+  func restart() { stop(); start() }
+
+  func isPersistable(_ type: NSPasteboard.PasteboardType) -> Bool {
+    return !unpersistableTypes.contains(type) &&
+             !type.rawValue.hasPrefix(microsoftSourcePrefix) &&
+             !type.rawValue.hasPrefix(dynamicTypePrefix)
+  }
+
+  @MainActor
+  func copyInFirr(_ string: String) {
+    pasteboard.clearContents()
+    pasteboard.setString(string, forType: .string)
+    pasteboard.setString(NSPasteboard.PasteboardType.fromFirr.rawValue, forType: .source)
+    sync()
+    checkForChangesInPasteboard()
+  }
+
+  @MainActor
+  @discardableResult func copy(_ item: HistoryItem?, removeFormatting: Bool = false, recordCopy: Bool = true) -> Bool {
+    guard let item else { return false }
+    var succeeded = true
+
+    var contents = item.contents
+
+    if removeFormatting {
+      contents = clearFormatting(contents)
+    }
+
+    var payloads: [(content: HistoryItemContent, data: Data)] = []
+    for content in contents {
+      guard let data = content.resolvedData(in: Storage.shared.assets) else {
+        if content.isImage { return false }
+        continue
+      }
+      payloads.append((content, data))
+    }
+    guard !payloads.isEmpty else { return false }
+    // Resolve every representation before changing the user's existing clipboard.
+    pasteboard.clearContents()
+    for (content, data) in payloads {
+      guard content.type != NSPasteboard.PasteboardType.fileURL.rawValue else { continue }
+      succeeded = pasteboard.setData(data, forType: NSPasteboard.PasteboardType(content.type)) && succeeded
+    }
+
+    // Use writeObjects for file URLs so that multiple files that are copied actually work.
+    // Only do this for file URLs because it causes an issue with some other data types (like formatted text)
+    // where the item is pasted more than once.
+    let fileURLItems: [NSPasteboardItem] = payloads.compactMap { item, value in
+      guard item.type == NSPasteboard.PasteboardType.fileURL.rawValue else { return nil }
+      let pasteItem = NSPasteboardItem()
+      pasteItem.setData(value, forType: NSPasteboard.PasteboardType(item.type))
+      return pasteItem
+    }
+    if !fileURLItems.isEmpty { succeeded = pasteboard.writeObjects(fileURLItems) && succeeded }
+
+    pasteboard.setString("", forType: .fromFirr)
+    pasteboard.setString(item.application ?? "", forType: .source)
+    sync()
+    if !recordCopy { changeCount = pasteboard.changeCount }
+
+    Task {
+      Notifier.notify(body: item.title, sound: .knock)
+      if recordCopy { checkForChangesInPasteboard() }
+    }
+    return succeeded
+  }
+
+  // Based on https://github.com/Clipy/Clipy/blob/develop/Clipy/Sources/Services/PasteService.swift.
+  func paste() {
+    #if DEBUG
+    guard !AppEnvironment.current.isRunningUnitTests else { return }
+    #endif
+    guard Accessibility.isGranted else { return }
+
+    // Add flag that left/right modifier key has been pressed.
+    // See https://github.com/TermiT/Flycut/pull/18 for details.
+    let cmdFlag = CGEventFlags(rawValue: UInt64(KeyChord.pasteKeyModifiers.rawValue) | 0x000008)
+    var vCode = KeyboardMap.shared.keyCode(for: KeyChord.pasteKey)
+
+    // Force QWERTY keycode when keyboard layout switches to
+    // QWERTY upon pressing ⌘ key (e.g. "Dvorak - QWERTY ⌘").
+    // See https://github.com/p0deje/Maccy/issues/482 for details.
+    if KeyboardLayout.current.commandSwitchesToQWERTY && cmdFlag.contains(.maskCommand) {
+      vCode = KeyChord.pasteKey.QWERTYKeyCode
+    }
+
+    let source = CGEventSource(stateID: .combinedSessionState)
+    // Disable local keyboard events while pasting
+    source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitSystemDefinedEvents],
+                                                       state: .eventSuppressionStateSuppressionInterval)
+
+    let keyVDown = CGEvent(keyboardEventSource: source, virtualKey: vCode, keyDown: true)
+    let keyVUp = CGEvent(keyboardEventSource: source, virtualKey: vCode, keyDown: false)
+    keyVDown?.flags = cmdFlag
+    keyVUp?.flags = cmdFlag
+    keyVDown?.post(tap: .cgSessionEventTap)
+    keyVUp?.post(tap: .cgSessionEventTap)
+  }
+
+  func clear() {
+    guard Preferences[.clearSystemClipboard] else {
+      return
+    }
+
+    pasteboard.clearContents()
+  }
+
+  @objc
+  @MainActor
+  func checkForChangesInPasteboard() { // swiftlint:disable:this cyclomatic_complexity
+    pollPasteboard(refreshSource: false)
+  }
+
+  @MainActor
+  private func pollPasteboard(refreshSource: Bool) { // swiftlint:disable:this cyclomatic_complexity
+    let observedCount = pasteboard.changeCount
+    // Foreground metadata requires synchronous LaunchServices work. Idle polls
+    // only read the pasteboard generation; workspace events still refresh the
+    // source even without a copy, and actual copies retain both source checks.
+    guard refreshSource || observedCount != changeCount else { return }
+    let currentSource = frontmostBundleIdentifier()
+    let previousSource = isMonitoring ? lastFrontmostBundleIdentifier : currentSource
+    lastFrontmostBundleIdentifier = currentSource
+    guard observedCount != changeCount else {
+      return
+    }
+
+    changeCount = observedCount
+    defer { publishUITestReadiness(readCount: observedCount) }
+
+    if pasteboard.pasteboardItems?.contains(where: { $0.types.contains(.fromFirr) }) != true {
+      // External copy occurred. Stop the current paste stack.
+      // Maybe queue it into the paste stack? Configurable behaviour?
+      AppState.shared.history.interruptPasteStack()
+    }
+
+    if Preferences[.ignoreEvents] {
+      if Preferences[.ignoreOnlyNextEvent] {
+        Preferences[.ignoreEvents] = false
+        Preferences[.ignoreOnlyNextEvent] = false
+      }
+
+      return
+    }
+
+    // Reading types on NSPasteboard gives all the available
+    // types - even the ones that are not present on the NSPasteboardItem.
+    // See https://github.com/p0deje/Maccy/issues/241.
+    if shouldIgnore(Set(pasteboard.types ?? [])) {
+      return
+    }
+
+    // A pending copy spanning a foreground transition has no reliable owner.
+    // Do not let leaving an ignored app expose its copy, or label it as the new app.
+    if shouldIgnore(currentSource) || (previousSource != currentSource && shouldIgnore(previousSource)) {
+      return
+    }
+
+    // Some applications (BBEdit, Edge) add 2 items to pasteboard when copying
+    // so it's better to merge all data into a single record.
+    // - https://github.com/p0deje/Maccy/issues/78
+    // - https://github.com/p0deje/Maccy/issues/472
+    var contents = [HistoryItemContent]()
+    pasteboard.pasteboardItems?.forEach({ item in
+      var types = Set(item.types)
+      if types.contains(.string) && isEmptyString(item) && !richText(item) {
+        return
+      }
+
+      if shouldIgnore(item) {
+        return
+      }
+
+      types = types
+        .subtracting(disabledTypes)
+        .filter(isPersistable)
+
+      // Avoid reading Microsoft Word links from bookmarks and cross-references.
+      // https://github.com/p0deje/Maccy/issues/613
+      // https://github.com/p0deje/Maccy/issues/770
+      if types.isSuperset(of: [.microsoftLinkSource, .microsoftObjectLink]) {
+        types = types.subtracting([.microsoftLinkSource, .microsoftObjectLink, .pdf])
+      }
+
+      types.forEach { type in
+        guard let data = item.data(forType: type), !data.isEmpty else { return }
+        contents.append(HistoryItemContent(type: type.rawValue, value: data))
+      }
+    })
+
+    guard !contents.isEmpty else {
+      return
+    }
+
+    // Foreground or pasteboard changes during decoding invalidate this snapshot.
+    guard pasteboard.changeCount == observedCount, frontmostBundleIdentifier() == currentSource else { return }
+
+    let historyItem = HistoryItem(contents: contents)
+
+    if #unavailable(macOS 15.0) {
+      // On macOS 14 the history item needs to be inserted into storage directly after creating it.
+      try? History.shared.insertIntoStorage(historyItem)
+    }
+
+    historyItem.application = previousSource == currentSource ? currentSource : nil
+    historyItem.title = historyItem.generateTitle()
+
+    onNewCopyHooks.forEach({ $0(historyItem) })
+  }
+
+  /// A separate, content-free test channel acknowledges the real polling path.
+  /// It never modifies the fixture board or exists in Release behavior.
+  private func publishUITestReadiness(readCount: Int) {
+    #if DEBUG
+    guard AppEnvironment.current.mode == .uiTests,
+          pasteboard.name.rawValue.hasPrefix("local.Firr.uitests.") else { return }
+    UITestState.clipboard(ready: isMonitoring, changeCount: readCount)
+    #endif
+  }
+
+  private func shouldIgnore(_ types: Set<NSPasteboard.PasteboardType>) -> Bool {
+    let ignoredTypes = self.ignoredTypes
+      .union(Preferences[.ignoredPasteboardTypes].map({ NSPasteboard.PasteboardType($0) }))
+
+    return types.isDisjoint(with: enabledTypes) ||
+      !types.isDisjoint(with: ignoredTypes)
+  }
+
+  private func shouldIgnore(_ sourceAppBundle: String?) -> Bool {
+    guard let sourceAppBundle else {
+      return Preferences[.ignoreAllAppsExceptListed] || !Preferences[.ignoredApps].isEmpty
+    }
+    if Preferences[.ignoreAllAppsExceptListed] {
+      return !Preferences[.ignoredApps].contains(sourceAppBundle)
+    } else {
+      return Preferences[.ignoredApps].contains(sourceAppBundle)
+    }
+  }
+
+  private func compiledIgnoreRegexes() -> [NSRegularExpression] {
+    let patterns = Preferences[.ignoreRegexp]
+    if patterns != cachedIgnorePatterns {
+      cachedIgnorePatterns = patterns
+      cachedIgnoreRegexes = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+    }
+    return cachedIgnoreRegexes
+  }
+
+  private func shouldIgnore(_ item: NSPasteboardItem) -> Bool {
+    let regexes = compiledIgnoreRegexes()
+    guard !regexes.isEmpty, let string = item.string(forType: .string) else {
+      return false
+    }
+    let range = NSRange(string.startIndex..., in: string)
+    return regexes.contains { $0.firstMatch(in: string, range: range) != nil }
+  }
+
+  private func isEmptyString(_ item: NSPasteboardItem) -> Bool {
+    guard let string = item.string(forType: .string) else {
+      return true
+    }
+
+    return string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func richText(_ item: NSPasteboardItem) -> Bool {
+    if let rtf = item.data(forType: .rtf) {
+      if let attributedString = NSAttributedString(rtf: rtf, documentAttributes: nil) {
+        return !attributedString.string.isEmpty
+      }
+    }
+
+    if let html = item.data(forType: .html) {
+      if let attributedString = NSAttributedString(html: html, documentAttributes: nil) {
+        return !attributedString.string.isEmpty
+      }
+    }
+
+    return false
+  }
+
+  // Some applications requires window be unfocused and focused back to sync the clipboard.
+  // - Chrome Remote Desktop (https://github.com/p0deje/Maccy/issues/948)
+  // - Netbeans (https://github.com/p0deje/Maccy/issues/879)
+  private func sync() {
+    guard let app = sourceApp,
+          app.bundleURL?.lastPathComponent == "Chrome Remote Desktop.app" ||
+            app.localizedName?.contains("NetBeans") == true else {
+      return
+    }
+
+    NSApp.activate(ignoringOtherApps: true)
+    NSApp.hide(self)
+  }
+
+  private func clearFormatting(_ contents: [HistoryItemContent]) -> [HistoryItemContent] {
+    var newContents: [HistoryItemContent] = contents
+    let stringContents = contents.filter { NSPasteboard.PasteboardType($0.type) == .string }
+
+    // If there is no string representation of data,
+    // behave like we didn't have to remove formatting.
+    if !stringContents.isEmpty {
+      newContents = stringContents
+
+      // Preserve file URLs.
+      // https://github.com/p0deje/Maccy/issues/962
+      let fileURLContents = contents.filter { NSPasteboard.PasteboardType($0.type) == .fileURL }
+      if !fileURLContents.isEmpty {
+        newContents += fileURLContents
+      }
+    }
+
+    return newContents
+  }
+}

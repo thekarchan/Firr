@@ -1,0 +1,18 @@
+xcuserdata/
+Firr.xcodeproj/project.xcworkspace/xcshareddata/*
+!Firr.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Firr.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Firr.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+.idea
+.DS_Store
+Firr/.DS_Store
+
+# Private development materials
+AGENTS.md
+*PROMPTS.md
+**/prompts/
+**/PROMPTS/
+
+# Local tooling configuration
+.*assistant*/
+*.private.md

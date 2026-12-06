@@ -1,0 +1,525 @@
+"search_placeholder" = "搜索…";
+"clear_tooltip" = "清除未置顶的项目。\n按住 ⇧ 以全部清除。";
+"clear_all_tooltip" = "清除全部项目。";
+"Any quarantined history, including its pinned items, will also be deleted. This cannot be undone." = "隔离的旧历史及其中的置顶项也会被删除。此操作无法撤销。";
+"Unable to clear history. Try again." = "无法清理历史记录，请重试。";
+"History was cleared, but some files could not be deleted. Clear history again to retry." = "历史记录已清理，但部分文件未能删除。请再次清理以重试。";
+"about_tooltip" = "查看更多应用信息。";
+"quit_tooltip" = "退出应用。";
+"clear" = "清除";
+"clear_all" = "全部清除";
+"about" = "关于";
+"quit" = "退出";
+"preferences" = "偏好设置…";
+"clear_alert_message" = "确定要清除历史记录吗？";
+"clear_alert_comment" = "无法撤消此操作。";
+"clear_alert_cancel" = "取消";
+"clear_alert_confirm" = "清除";
+"status_item_accessibility_label" = "Firr — 剪贴板历史记录";
+"status_item_disabled_accessibility_suffix" = "已暂停";
+"search_clear_accessibility_label" = "清除搜索";
+"history_item_pin_action" = "固定";
+"history_item_unpin_action" = "取消固定";
+"history_item_delete_action" = "删除";
+"history_item_pinned_accessibility_value" = "已固定";
+"history_item_selected_accessibility_value" = "已选择，第 %d 项，共 %d 项";
+"history_item_image_accessibility_label_no_app" = "图像，%d×%d";
+"history_item_image_accessibility_generic" = "图像";
+"toolbar_remove_paste_stack_action" = "停止粘贴堆栈";
+
+/* Capture and on-device OCR */
+"Capture & OCR" = "截图与文字识别";
+"Clipboard history" = "剪贴板历史";
+"Turning this off stops monitoring external copies. Screenshots you take in Firr are still saved and copied." = "关闭后将停止监控外部复制。在 Firr 中主动截图仍会保存并复制。";
+"Screenshots" = "截图";
+"Capture region" = "区域截图";
+"Capture region shortcut" = "区域截图快捷键";
+"Capture region now" = "立即区域截图";
+"Text recognition (OCR)" = "文字识别（OCR）";
+"Recognize region" = "区域文字识别";
+"Recognize region shortcut" = "区域文字识别快捷键";
+"Recognize region now" = "立即识别区域文字";
+"Recognition language" = "识别语言";
+"Automatic" = "自动检测";
+"English" = "英语";
+"Recognition runs locally on demand. Screenshot text is indexed for history search." = "文字识别仅在需要时于本机运行。截图文字可用于搜索历史记录。";
+"Recognizing text…" = "正在识别文字…";
+"Copy recognized text" = "复制识别的文字";
+"Screen Recording allowed" = "已允许屏幕录制";
+"Screen Recording required" = "需要屏幕录制权限";
+"Open System Settings" = "打开系统设置";
+"Allow Screen Recording" = "允许屏幕录制";
+"Firr needs Screen Recording access to capture a region for screenshots or on-device text recognition. It captures only when you request it and never records video. Enable Firr in System Settings → Privacy & Security → Screen Recording, then try again." = "Firr 需要屏幕录制权限来截取区域或在本机识别文字。仅在你主动操作时截图，不录制视频。请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 Firr，然后重试。";
+"Continue" = "继续";
+"Cancel" = "取消";
+"OK" = "好";
+"Drag to select a region · Esc to cancel" = "拖动选择区域 · 按 Esc 取消";
+"Screenshot saved and copied." = "截图已保存并复制。";
+"Text saved and copied." = "文字已保存并复制。";
+"No text found in this region." = "此区域中未发现文字。";
+"Text recognition failed" = "文字识别失败";
+"The display arrangement changed. Select the region again." = "显示器布局已改变，请重新选择区域。";
+"Unable to create the screenshot." = "无法创建截图。";
+"Unable to read this image." = "无法读取此图片。";
+"The image storage location is unavailable." = "图片存储位置不可用。";
+"Unable to save this image." = "无法保存此图片。";
+"Press shortcut…" = "请按快捷键…";
+"Record shortcut" = "录入快捷键";
+"Shortcut unavailable" = "快捷键不可用";
+
+/* Image annotation */
+"Select" = "选择";
+"Select annotation" = "选择";
+"Arrow" = "箭头";
+"Rectangle" = "矩形";
+"Line" = "直线";
+"Text" = "文字";
+"Text annotation" = "文字";
+"Highlighter" = "高亮笔";
+"Blur" = "模糊";
+"Pixelate" = "马赛克";
+"Step" = "序号";
+"Step marker" = "序号";
+"Circle" = "圆形";
+"Erase" = "删除";
+"Crop" = "裁剪";
+"OCR" = "OCR";
+"Add screenshot" = "新增截图";
+"Save" = "保存";
+"Copy" = "复制";
+"Undo" = "撤销";
+"Redo" = "重做";
+"Flip" = "翻转";
+"More" = "更多";
+"Blur Text" = "模糊文字";
+"Erase Text" = "删除文字";
+"Tab to copy" = "Tab 复制";
+"Image size" = "图片尺寸";
+"Zoom" = "缩放";
+"Zoom In" = "放大";
+"Zoom Out" = "缩小";
+"Fit window" = "适应窗口";
+"Presets" = "预设比例";
+"More tools" = "更多工具";
+"Flip image" = "翻转截图";
+"Rotate image" = "旋转截图";
+"Delete annotation" = "删除标注";
+"Move annotation" = "移动标注";
+"Change annotation style" = "更改标注样式";
+"Unable to render annotations." = "无法渲染标注。";
+"Annotation canvas" = "标注画板";
+"Drag to draw. Select a mark to move or delete it. Escape cancels the current action." = "拖动绘制，选中后移动或删除；Esc 先退出工具，再复制并关闭画板。";
+"Enter annotation text" = "输入备注文字";
+"Annotation text" = "备注文字";
+"Firr — Annotate image" = "Firr — 图片标注";
+"Annotated image saved to history and copied." = "已保存标注图片到历史并复制。";
+"Annotated image saved." = "已保存标注图片。";
+"Discard unsaved annotations?" = "放弃未保存的标注？";
+"Your original image is unchanged. Copy or save the annotations before closing to keep them." = "原图未更改。要保留标注，请在关闭前复制或保存。";
+"Keep editing" = "继续编辑";
+"Discard changes" = "放弃更改";
+"Annotation color" = "标注颜色";
+"Fill color" = "填充颜色";
+"No fill" = "无填充";
+"No border" = "无边框";
+"Rainbow" = "彩虹";
+"Stroke width" = "线条粗细";
+"Thin" = "细";
+"Medium" = "中";
+"Thick" = "粗";
+"Extra thick" = "加粗";
+"Undo annotation" = "撤销";
+"Redo annotation" = "重做";
+"Drag to annotate · Select to move · Delete to remove" = "拖动添加标注 · 选择后移动 · Delete 删除";
+"Copy text" = "提取文字";
+"Close editor" = "关闭画板";
+"Save PNG…" = "保存 PNG";
+"Copy image" = "复制图片";
+"Open editor after screenshot" = "截图后打开画板";
+"Image annotation" = "图片标注";
+"Edit images from their history menu or preview. Copied images never open the editor automatically." = "从图片历史的右键菜单或预览进入画板。外部复制图片不会自动打开画板。";
+"Edit annotations…" = "编辑标注…";
+"Recognition cancelled." = "已取消文字识别。";
+"Red" = "红色";
+"Orange" = "橙色";
+"Yellow" = "黄色";
+"Green" = "绿色";
+"Blue" = "蓝色";
+"Black" = "黑色";
+"White" = "白色";
+"Custom color…" = "自定义颜色…";
+"Crop image" = "裁剪";
+"Image frame" = "图片边框与留白";
+"Padding" = "留白";
+"Image border" = "边框";
+"Image shadow" = "阴影";
+"Reset crop" = "恢复完整图片";
+"Change image frame" = "更改图片外框";
+
+
+/* Phase 3: capture choices, setup and permissions */
+"Capture current screen" = "截取当前屏幕";
+"Capture window" = "截取窗口";
+"Capture screen shortcut" = "整屏截图快捷键";
+"Capture window shortcut" = "窗口截图快捷键";
+"Capture screen now" = "立即整屏截图";
+"Capture window now" = "立即窗口截图";
+"Repeat last capture" = "重复上次截图";
+"Repeat last capture shortcut" = "重复上次截图快捷键";
+"Repeat last capture now" = "立即重复上次截图";
+"Capture delay" = "截图延时";
+"None" = "无";
+"3 seconds" = "3 秒";
+"5 seconds" = "5 秒";
+"10 seconds" = "10 秒";
+"Screen capture uses the display under the pointer. Window capture uses the macOS window picker." = "整屏截图截取指针所在的屏幕；窗口截图使用 macOS 窗口选择器。";
+"After screenshot" = "截图之后";
+"Open editor" = "打开画板";
+"Copy only" = "仅复制";
+"Every screenshot is saved in history and copied. Save PNG lets you choose a file location; cancelling keeps the history item." = "每次截图都会保存到历史并复制。保存 PNG 时可选择文件位置；取消保存仍会保留历史记录。";
+"Screenshot saved to file and copied." = "截图已保存到文件并复制。";
+"Allow automatic paste" = "允许自动粘贴";
+"Automatic paste needs Accessibility access. Clipboard history and screenshots work without it. You can always paste manually with ⌘V." = "自动粘贴需要辅助功能权限。剪贴板历史和截图无需此权限；你也可以随时按 ⌘V 手动粘贴。";
+"Open Accessibility Settings" = "打开辅助功能设置";
+"Automatic paste allowed" = "已允许自动粘贴";
+"Automatic paste not allowed" = "尚未允许自动粘贴";
+"Automatic paste not allowed. Paste manually with ⌘V." = "未获自动粘贴权限，可按 ⌘V 手动粘贴。";
+"Set up Firr" = "设置 Firr";
+"Setup progress" = "设置进度";
+"Step %lld of %lld" = "第 %lld / %lld 步";
+"Install" = "安装";
+"Permissions" = "权限";
+"Ready" = "就绪";
+"Screen recording" = "屏幕录制";
+"Required" = "必需";
+"Optional" = "可选";
+"Granted" = "已授权";
+"Used only for screenshots and on-screen text." = "仅用于截图和屏幕文字识别。";
+"Firr does not record video." = "Firr 不录制视频。";
+"Allow screen recording" = "允许屏幕录制";
+"Automatic paste" = "自动粘贴";
+"Needs Accessibility access, which macOS only grants manually. Clipboard history and screenshots work without it." = "需要辅助功能权限（需在 macOS 系统设置中手动开启）。剪贴板历史和截图无需此权限即可使用。";
+"Later" = "稍后设置";
+"Back" = "上一步";
+"Start using Firr" = "开始使用 Firr";
+"Launch at login" = "登录时启动";
+"Automatically starts Firr whenever you log in to your Mac." = "在登录 Mac 时自动启动 Firr，保持后台常驻。";
+"Copy, capture, annotate." = "复制、截图、标注。";
+"Find copied text and images in your clipboard history." = "在剪贴板历史中查找复制过的文字和图片。";
+"Capture a region, a screen or a window, then edit or save it." = "截取区域、整屏或窗口，然后编辑或保存。";
+"Copy text from images with on-device recognition." = "通过本机文字识别复制图片中的文字。";
+"Firr processes your history and images on this Mac. No account, cloud upload or telemetry is required." = "Firr 在这台 Mac 上处理历史和图片，无需账户、云端上传或使用数据上报。";
+"Use the Firr menu bar icon to open history. Press ⌘Q to quit." = "点击 Firr 菜单栏图标打开历史，按 ⌘Q 即可退出。";
+"Choose your permissions" = "选择所需权限";
+"You can finish setup now and grant access when you first use a feature." = "可以先完成设置，首次使用相关功能时再授权。";
+"Screen Recording is used only for screenshots and screen text recognition. Firr does not record video." = "屏幕录制权限仅用于截图和屏幕文字识别，Firr 不录制视频。";
+"Open Screen Recording Settings" = "打开屏幕录制设置";
+"Make it yours" = "设置顺手的快捷键";
+"Press Escape to cancel recording or Delete to clear a shortcut. Screen and window shortcuts start unassigned." = "按 Esc 取消录入，按 Delete 清除快捷键。整屏和窗口截图默认不分配快捷键。";
+"Change capture output, language and module switches in Settings → Capture & OCR." = "在设置 → 截图与文字识别中更改截图输出、识别语言和模块开关。";
+"Recognition runs on this Mac. The first request may take longer while macOS prepares recognition." = "识别在本机运行。首次使用时，macOS 准备识别所需内容可能需要较长时间。";
+"Cancel recognition" = "取消识别";
+
+/* OCR worker lifecycle */
+"Cancel all recognition" = "取消所有识别";
+"Unable to recognize text. Try again." = "无法识别文字，请重试。";
+
+"This shortcut could not be registered. Choose another shortcut." = "无法注册此快捷键，请选择其他组合。";
+
+/* Screenshot and editable canvas interactions */
+"Recognize selection" = "识别选区";
+"Pick color" = "吸取颜色";
+"Pick color from screen" = "从屏幕取色";
+"Save to folder and copy" = "保存到文件夹并复制";
+"Screenshot folder" = "截图保存文件夹";
+"Not selected" = "未选择";
+"Choose folder…" = "选择文件夹…";
+"Editor captures enter history only when exported. Taking a new capture opens a new canvas." = "画板截图仅在导出后进入历史；再次截图将打开新画板。";
+"Scrolling capture" = "滚动截图";
+"Unable to align these frames. Scroll less and try again." = "无法对齐这些截图，请减少滚动距离后重试。";
+"No new content. Scroll down and add another frame." = "没有新内容，请向下滚动后再添加。";
+"Scroll down in the selected area, then add a frame. Keep some previous content visible." = "在选区内向下滚动，再添加截图。请保留部分上一张截图的内容。";
+"Add frame" = "添加截图";
+"Done" = "完成";
+"Cut break" = "去除换行";
+"Text copied to the clipboard" = "文字已复制到剪贴板";
+"Recognized text saved to history" = "识别文字已保存到历史";
+"Copy corrected text" = "复制修正后的文字";
+"Correct text" = "修正文字";
+"Open in Browser" = "在浏览器中打开";
+"Unable to open the website." = "无法打开该网址。";
+"Restore unfinished canvases?" = "恢复未完成的画板？";
+"Restore" = "恢复";
+"Discard" = "放弃";
+"Drag to select text to recognize." = "拖动框选需要识别的文字区域。";
+"Add one image at a time." = "每次只能添加一张图片。";
+"Unable to copy to the clipboard. Try again." = "无法复制到剪贴板，请重试。";
+"Image too large. Reduce the canvas size and try again." = "图片过大，请缩小画布后重试。";
+"Canvas background" = "画布背景";
+"Transparent background" = "透明背景";
+"Enlarge selection" = "放大所选内容";
+"Shrink selection" = "缩小所选内容";
+"Rotate left" = "向左旋转";
+"Rotate right" = "向右旋转";
+"Bring to front" = "置于顶层";
+"Send to back" = "置于底层";
+"Fit" = "适应";
+"Delete selection" = "删除所选内容";
+"Move selection" = "移动所选内容";
+"Add image" = "添加图片";
+"Transform selection" = "变换所选内容";
+"Reorder selection" = "调整所选内容层级";
+"Edit text" = "编辑文字";
+"Edit canvas" = "编辑画板";
+
+/* Screenshot and editable canvas interactions */
+"Retry saving screenshot" = "重试保存截图";
+
+/* Screenshot and editable canvas interactions */
+"Selection actions" = "所选内容操作";
+
+"Add break" = "加上换行";
+
+"Recognized text" = "识别的文字";
+
+"Image Blur" = "图像模糊";
+"Flip Horizontal" = "水平翻转";
+"Flip Vertical" = "垂直翻转";
+"Rotate 90° Clockwise" = "顺时针旋转 90°";
+"Rotate 90° Counterclockwise" = "逆时针旋转 90°";
+"Intensity: %d" = "强度：%d";
+"Back to tools" = "返回工具栏";
+"More tools and style" = "更多工具与样式";
+"Scan text" = "文字识别";
+"Step tag" = "标签序号";
+"Eyedropper" = "吸管";
+"Tools" = "工具";
+"Canvas" = "画布";
+"Fill canvas" = "填充画板";
+"Fit canvas to image" = "画板适应图像";
+"Shortcuts & Actions" = "快捷键与操作";
+"Capture Options" = "拍摄选项";
+"Permissions & Setup" = "权限与设置";
+"Setup Guide" = "入门向导";
+
+"Hold ⌘Q to quit" = "长按 ⌘Q 退出";
+
+
+"Multiple" = "多种";
+
+"Text format" = "文字格式";
+
+"Font size" = "字号";
+
+"Return: new line · ⌘Return / Esc: submit" = "Return 换行 · ⌘Return / Esc 提交";
+
+"Enter a positive step number." = "请输入正整数序号。";
+
+"Click to copy" = "点击复制";
+
+"Copy region as PNG" = "复制区域画面为 PNG";
+
+"Copy objects as PNG" = "复制完整对象为 PNG";
+
+"Copy canvas as PNG" = "复制整张画板为 PNG";
+
+"Duplicate editable objects" = "复制可编辑对象";
+
+/* Canvas storage and resource limits */
+"Canvas storage is full. Remove unneeded image history before trying again." = "画板存储空间已满。请删除不需要的图片历史后重试。";
+"This canvas was saved by a newer version of Firr. Update Firr to edit it." = "此画板由更新版本的 Firr 保存。请更新 Firr 后编辑。";
+"The editable canvas could not be read. The original image is still available." = "无法读取可编辑画板，仍可使用原图片。";
+"Close a canvas before opening another. Up to 8 canvases can be open at once." = "请先关闭一个画板再打开新画板。最多可同时打开 8 个画板。";
+
+"Rounded rectangle" = "圆角矩形";
+"Ellipse" = "椭圆";
+"Shape" = "形状";
+
+"Spotlight" = "聚光灯";
+
+"Free draw" = "自由绘制";
+
+"Remove effect" = "删除效果";
+
+/* Region translation */
+"Translate region" = "区域识别翻译";
+"Translate region now" = "立即识别翻译";
+"Translation target language" = "翻译目标语言";
+"Automatic (Chinese ↔ English)" = "自动（中英互译）";
+"Original" = "原文";
+"Translation" = "译文";
+"Copy Original" = "复制原文";
+"Copy Translation" = "复制译文";
+"Translation copied to the clipboard" = "译文已复制到剪贴板";
+"Original text copied to the clipboard" = "原文已复制到剪贴板";
+"Translation saved to history" = "译文已保存到历史";
+"Translation saved and copied." = "译文已保存并复制。";
+"Unable to translate text. Check system language settings and try again." = "无法翻译文字，请检查系统语言设置后重试。";
+
+/* Offline privacy redaction */
+"Redact faces" = "人脸打码";
+"Redact chat avatars" = "聊天头像打码";
+"Find avatars using selected example" = "用框选头像查找其他候选";
+"No candidates found. Drag a region to add one manually." = "未找到候选，可拖动框选后补加。";
+"Review every region. Orange candidates need confirmation. Drag to adjust or add regions." = "请检查所有区域。橙色候选需确认，可拖动调整或框选补加。";
+"Adjust region %d" = "调整区域 %d";
+"Redaction style" = "打码样式";
+"Intensity" = "强度";
+"Detecting…" = "检测中…";
+"Add region" = "补加区域";
+"Apply redaction" = "应用打码";
+"Apply or cancel redaction review before exporting." = "请先应用或取消打码确认，再导出图片。";
+
+/* Local sensitive-information redaction */
+"Redact sensitive information" = "敏感信息打码";
+"%d sensitive regions selected" = "已选中 %d 处敏感信息";
+"Redacting in %d s" = "%d 秒后打码";
+"No regions selected" = "未选中区域";
+"Countdown paused" = "倒计时已暂停";
+"Click orange regions to exclude or restore them. Activity restarts the five-second countdown." = "点击橙色区域可取消或恢复选择；操作后重新倒计时五秒。";
+"%d text fragments could not be located safely. Redact them manually." = "有 %d 处文字无法安全定位，请手动打码。";
+"Resume sensitive review" = "继续敏感信息预览";
+"Redact now" = "立即打码";
+"Sensitive text could not be located safely. Please redact it manually." = "无法安全定位敏感文字，请手动打码。";
+"No sensitive information found." = "未发现敏感信息。";
+
+"Ruler" = "测距";
+
+"Measure distance" = "测量距离";
+
+"Distance (px)" = "距离（px）";
+
+"Enter a non-negative distance in px." = "请输入非负的有限像素距离。";
+
+"Edit arrow" = "编辑箭头";
+
+"Delete node" = "删除节点";
+
+"Hold to configure" = "长按配置";
+"⌘-click or hold to configure" = "⌘点击或长按配置";
+
+"Tool settings" = "工具设置";
+
+"⌘Return: new line · Return / Esc: submit" = "⌘Return 换行 · Return / Esc 提交";
+
+"Recognizing…" = "正在识别…";
+
+"Install the required system translation languages, then try again." = "请先安装所需的系统翻译语言包，然后重试。";
+
+"System Settings → General → Language & Region → Translation Languages" = "系统设置 → 通用 → 语言与地区 → 翻译语言";
+
+"Settings recovered after a window error." = "设置窗口出错后已恢复。";
+
+"Capture" = "截图";
+
+"Show more" = "展开全文";
+
+"Show less" = "收起全文";
+
+"No faces found." = "未检测到人脸。";
+
+"No chat avatars found." = "未检测到聊天头像。";
+
+"OCR line breaks" = "OCR 换行";
+
+"Line break mode" = "分行模式";
+
+"Auto" = "Auto";
+
+"Keep physical lines" = "保留原始分行";
+
+"Natural flow" = "自然排版流";
+
+"Keep line breaks" = "保留换行";
+
+"Remove line breaks" = "移除换行";
+
+"First recognition may take longer. Still processing…" = "首次识别可能需要较长时间，仍在处理中…";
+
+"Window on top" = "窗口置顶";
+
+"While using Firr" = "使用时";
+
+"Always on top" = "始终置顶";
+
+"Keep window on top" = "保持窗口置顶";
+
+"Stop keeping window on top" = "取消窗口置顶";
+
+"Zoom scroll direction" = "缩放滑动方向";
+
+"Scroll up to zoom in" = "向上滑动放大";
+
+"Scroll up to zoom out" = "向上滑动缩小";
+
+"Magnifier" = "放大镜";
+
+"Magnification" = "放大倍率";
+
+// Toolbar customization
+"Edit toolbar" = "编辑工具栏";
+"Choose resident tools. Drag rows to reorder tools and separators." = "勾选常驻工具，拖动调整工具与分隔线顺序。";
+"Keep in toolbar" = "常驻工具栏";
+"Keep %@ in toolbar" = "将%@常驻工具栏";
+"Separator" = "分隔线";
+"Move up" = "上移";
+"Move down" = "下移";
+"Restore defaults" = "恢复默认";
+"Shapes" = "形状";
+"Selected" = "已选中";
+
+"Copied to clipboard" = "已复制至剪贴板";
+
+"Local diagnostics" = "本地诊断";
+
+"Record errors and memory diagnostics" = "记录报错与内存诊断";
+
+"Keep the last 30 days locally. Clipboard contents, recognized text and screenshots are not recorded." = "在本机保留最近 30 天的记录，不记录剪贴板内容、识别原文或截图。";
+
+"Export diagnostics…" = "导出诊断记录…";
+
+"Exporting diagnostics…" = "正在导出诊断记录…";
+
+"Diagnostics exported." = "诊断记录已导出。";
+
+"Unable to export diagnostics. Try another location." = "无法导出诊断记录，请尝试其他位置。";
+
+/* Save annotated image to Photos */
+"Save to Photos" = "保存至相册";
+"Saving to Photos…" = "正在保存至相册…";
+"Saved to Photos." = "已保存至相册。";
+"Photos is unavailable. Save the image to a file instead." = "照片服务不可用，请另存为图片文件。";
+"Unable to save to Photos. Try again or save to a file." = "无法保存至相册，请重试或另存为文件。";
+"Saved to Photos, but unable to add it to history." = "已保存至相册，但无法添加到历史记录。";
+"Photos has not confirmed saving. Check Photos before trying again." = "照片尚未确认保存结果，请先前往“照片”确认，再决定是否重试。";
+
+"Paste and Search" = "粘贴并搜索";
+"No browsers available" = "没有可用的浏览器";
+"Allow Firr in Accessibility to paste and search in a browser." = "请在辅助功能中允许 Firr，以便在浏览器中粘贴并搜索。";
+"Could not focus the browser's address field. Try again." = "无法聚焦浏览器地址栏，请重试。";
+"No text to search." = "没有可搜索的文本。";
+
+/* Startup Home */
+"Minimalist clipboard history and instant capture" = "极简原生的剪贴板历史与截图标注";
+"Runs silently in the background, ready whenever you need it." = "随时待命。在后台静默运行，无需每次手动启动。";
+"Firr will start silently in the menu bar on login." = "登录系统时 Firr 将在菜单栏静默启动。";
+"Enable" = "开启自启";
+"Enabled" = "已开启";
+"Clipboard History" = "剪贴板历史";
+"Screen Capture" = "屏幕截图";
+"100% Local" = "100% 本地隐私";
+"On-device" = "离线私密";
+"Try Firr" = "体验 Firr";
+
+
+"Distance and unit" = "数值和单位";
+"Enter a non-negative distance and unit, e.g. 12.5 cm." = "请输入非负距离和单位，例如 12.5 cm。";
+
+"Image repair is in progress. Please try again when it finishes." = "正在修复图片，请完成后重试。";
+
+"Arrow style" = "箭头样式";
+"Line arrow" = "线条箭头";
+"Tapered arrow" = "楔形箭头";
+"Image corners" = "图片边角";
+"Rounded corners" = "圆角";
+"Square corners" = "直角";

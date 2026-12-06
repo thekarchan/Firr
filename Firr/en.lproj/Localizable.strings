@@ -1,0 +1,525 @@
+"search_placeholder" = "type to search…";
+"clear_tooltip" = "Clear unpinned items.\nSelect with ⇧ to clear all.";
+"clear_all_tooltip" = "Clear all items.";
+"Any quarantined history, including its pinned items, will also be deleted. This cannot be undone." = "Any quarantined history, including its pinned items, will also be deleted. This cannot be undone.";
+"Unable to clear history. Try again." = "Unable to clear history. Try again.";
+"History was cleared, but some files could not be deleted. Clear history again to retry." = "History was cleared, but some files could not be deleted. Clear history again to retry.";
+"about_tooltip" = "Read more about the application.";
+"quit_tooltip" = "Quit application.";
+"clear" = "Clear";
+"clear_all" = "Clear all";
+"about" = "About";
+"quit" = "Quit";
+"preferences" = "Preferences…";
+"clear_alert_message" = "Are you sure you want to clear the history?";
+"clear_alert_comment" = "You can't undo this action.";
+"clear_alert_cancel" = "Cancel";
+"clear_alert_confirm" = "Clear";
+"status_item_accessibility_label" = "Firr — clipboard history";
+"status_item_disabled_accessibility_suffix" = "paused";
+"search_clear_accessibility_label" = "Clear search";
+"history_item_pin_action" = "Pin";
+"history_item_unpin_action" = "Unpin";
+"history_item_delete_action" = "Delete";
+"history_item_pinned_accessibility_value" = "Pinned";
+"history_item_selected_accessibility_value" = "Selected, %d of %d";
+"history_item_image_accessibility_label_no_app" = "Image, %dx%d";
+"history_item_image_accessibility_generic" = "Image";
+"toolbar_remove_paste_stack_action" = "Stop paste stack";
+
+/* Capture and on-device OCR */
+"Capture & OCR" = "Capture & OCR";
+"Clipboard history" = "Clipboard history";
+"Turning this off stops monitoring external copies. Screenshots you take in Firr are still saved and copied." = "Turning this off stops monitoring external copies. Screenshots you take in Firr are still saved and copied.";
+"Screenshots" = "Screenshots";
+"Capture region" = "Capture region";
+"Capture region shortcut" = "Capture region shortcut";
+"Capture region now" = "Capture region now";
+"Text recognition (OCR)" = "Text recognition (OCR)";
+"Recognize region" = "Recognize region";
+"Recognize region shortcut" = "Recognize region shortcut";
+"Recognize region now" = "Recognize region now";
+"Recognition language" = "Recognition language";
+"Automatic" = "Automatic";
+"English" = "English";
+"Recognition runs locally on demand. Screenshot text is indexed for history search." = "Recognition runs locally on demand. Screenshot text is indexed for history search.";
+"Recognizing text…" = "Recognizing text…";
+"Copy recognized text" = "Copy recognized text";
+"Screen Recording allowed" = "Screen Recording allowed";
+"Screen Recording required" = "Screen Recording required";
+"Open System Settings" = "Open System Settings";
+"Allow Screen Recording" = "Allow Screen Recording";
+"Firr needs Screen Recording access to capture a region for screenshots or on-device text recognition. It captures only when you request it and never records video. Enable Firr in System Settings → Privacy & Security → Screen Recording, then try again." = "Firr needs Screen Recording access to capture a region for screenshots or on-device text recognition. It captures only when you request it and never records video. Enable Firr in System Settings → Privacy & Security → Screen Recording, then try again.";
+"Continue" = "Continue";
+"Cancel" = "Cancel";
+"OK" = "OK";
+"Drag to select a region · Esc to cancel" = "Drag to select a region · Esc to cancel";
+"Screenshot saved and copied." = "Screenshot saved and copied.";
+"Text saved and copied." = "Text saved and copied.";
+"No text found in this region." = "No text found in this region.";
+"Text recognition failed" = "Text recognition failed";
+"The display arrangement changed. Select the region again." = "The display arrangement changed. Select the region again.";
+"Unable to create the screenshot." = "Unable to create the screenshot.";
+"Unable to read this image." = "Unable to read this image.";
+"The image storage location is unavailable." = "The image storage location is unavailable.";
+"Unable to save this image." = "Unable to save this image.";
+"Press shortcut…" = "Press shortcut…";
+"Record shortcut" = "Record shortcut";
+"Shortcut unavailable" = "Shortcut unavailable";
+
+/* Image annotation */
+"Select" = "Select";
+"Select annotation" = "Select";
+"Arrow" = "Arrow";
+"Rectangle" = "Rectangle";
+"Line" = "Line";
+"Text" = "Text";
+"Text annotation" = "Text annotation";
+"Highlighter" = "Highlighter";
+"Blur" = "Blur";
+"Pixelate" = "Pixelate";
+"Step" = "Step";
+"Step marker" = "Step marker";
+"Circle" = "Circle";
+"Erase" = "Erase";
+"Crop" = "Crop";
+"OCR" = "OCR";
+"Add screenshot" = "Add screenshot";
+"Save" = "Save";
+"Copy" = "Copy";
+"Undo" = "Undo";
+"Redo" = "Redo";
+"Flip" = "Flip";
+"More" = "More";
+"Blur Text" = "Blur Text";
+"Erase Text" = "Erase Text";
+"Tab to copy" = "Tab to copy";
+"Image size" = "Image size";
+"Zoom" = "Zoom";
+"Zoom In" = "Zoom In";
+"Zoom Out" = "Zoom Out";
+"Fit window" = "Fit to window";
+"Presets" = "Presets";
+"More tools" = "More tools";
+"Flip image" = "Flip image";
+"Rotate image" = "Rotate image";
+"Delete annotation" = "Delete annotation";
+"Move annotation" = "Move annotation";
+"Change annotation style" = "Change annotation style";
+"Unable to render annotations." = "Unable to render annotations.";
+"Annotation canvas" = "Annotation canvas";
+"Drag to draw. Select a mark to move or delete it. Escape cancels the current action." = "Drag to draw. Select a mark to move or delete it. Escape cancels the current action.";
+"Enter annotation text" = "Enter annotation text";
+"Annotation text" = "Annotation text";
+"Firr — Annotate image" = "Firr — Annotate image";
+"Annotated image saved to history and copied." = "Annotated image saved to history and copied.";
+"Annotated image saved." = "Annotated image saved.";
+"Discard unsaved annotations?" = "Discard unsaved annotations?";
+"Your original image is unchanged. Copy or save the annotations before closing to keep them." = "Your original image is unchanged. Copy or save the annotations before closing to keep them.";
+"Keep editing" = "Keep editing";
+"Discard changes" = "Discard changes";
+"Annotation color" = "Annotation color";
+"Fill color" = "Fill color";
+"No fill" = "No fill";
+"No border" = "No border";
+"Rainbow" = "Rainbow";
+"Stroke width" = "Stroke width";
+"Thin" = "Thin";
+"Medium" = "Medium";
+"Thick" = "Thick";
+"Extra thick" = "Extra thick";
+"Undo annotation" = "Undo";
+"Redo annotation" = "Redo";
+"Drag to annotate · Select to move · Delete to remove" = "Drag to annotate · Select to move · Delete to remove";
+"Copy text" = "Copy text";
+"Close editor" = "Close editor";
+"Save PNG…" = "Save PNG";
+"Copy image" = "Copy image";
+"Open editor after screenshot" = "Open editor after screenshot";
+"Image annotation" = "Image annotation";
+"Edit images from their history menu or preview. Copied images never open the editor automatically." = "Edit images from their history menu or preview. Copied images never open the editor automatically.";
+"Edit annotations…" = "Edit annotations…";
+"Recognition cancelled." = "Recognition cancelled.";
+"Red" = "Red";
+"Orange" = "Orange";
+"Yellow" = "Yellow";
+"Green" = "Green";
+"Blue" = "Blue";
+"Black" = "Black";
+"White" = "White";
+"Custom color…" = "Custom color…";
+"Crop image" = "Crop";
+"Image frame" = "Image frame";
+"Padding" = "Padding";
+"Image border" = "Image border";
+"Image shadow" = "Image shadow";
+"Reset crop" = "Reset crop";
+"Change image frame" = "Change image frame";
+
+
+/* Phase 3: capture choices, setup and permissions */
+"Capture current screen" = "Capture current screen";
+"Capture window" = "Capture window";
+"Capture screen shortcut" = "Capture screen shortcut";
+"Capture window shortcut" = "Capture window shortcut";
+"Capture screen now" = "Capture screen now";
+"Capture window now" = "Capture window now";
+"Repeat last capture" = "Repeat last capture";
+"Repeat last capture shortcut" = "Repeat last capture shortcut";
+"Repeat last capture now" = "Repeat last capture now";
+"Capture delay" = "Capture delay";
+"None" = "None";
+"3 seconds" = "3 seconds";
+"5 seconds" = "5 seconds";
+"10 seconds" = "10 seconds";
+"Screen capture uses the display under the pointer. Window capture uses the macOS window picker." = "Screen capture uses the display under the pointer. Window capture uses the macOS window picker.";
+"After screenshot" = "After screenshot";
+"Open editor" = "Open editor";
+"Copy only" = "Copy only";
+"Every screenshot is saved in history and copied. Save PNG lets you choose a file location; cancelling keeps the history item." = "Every screenshot is saved in history and copied. Save PNG lets you choose a file location; cancelling keeps the history item.";
+"Screenshot saved to file and copied." = "Screenshot saved to file and copied.";
+"Allow automatic paste" = "Allow automatic paste";
+"Automatic paste needs Accessibility access. Clipboard history and screenshots work without it. You can always paste manually with ⌘V." = "Automatic paste needs Accessibility access. Clipboard history and screenshots work without it. You can always paste manually with ⌘V.";
+"Open Accessibility Settings" = "Open Accessibility Settings";
+"Automatic paste allowed" = "Automatic paste allowed";
+"Automatic paste not allowed" = "Automatic paste not allowed";
+"Automatic paste not allowed. Paste manually with ⌘V." = "Automatic paste not allowed. Paste manually with ⌘V.";
+"Set up Firr" = "Set up Firr";
+"Setup progress" = "Setup progress";
+"Step %lld of %lld" = "Step %lld of %lld";
+"Install" = "Install";
+"Permissions" = "Permissions";
+"Ready" = "Ready";
+"Screen recording" = "Screen recording";
+"Required" = "Required";
+"Optional" = "Optional";
+"Granted" = "Granted";
+"Used only for screenshots and on-screen text." = "Used only for screenshots and on-screen text.";
+"Firr does not record video." = "Firr does not record video.";
+"Allow screen recording" = "Allow screen recording";
+"Automatic paste" = "Automatic paste";
+"Needs Accessibility access, which macOS only grants manually. Clipboard history and screenshots work without it." = "Needs Accessibility access, which macOS only grants manually. Clipboard history and screenshots work without it.";
+"Later" = "Later";
+"Back" = "Back";
+"Start using Firr" = "Start using Firr";
+"Launch at login" = "Launch at login";
+"Automatically starts Firr whenever you log in to your Mac." = "Automatically starts Firr whenever you log in to your Mac.";
+"Copy, capture, annotate." = "Copy, capture, annotate.";
+"Find copied text and images in your clipboard history." = "Find copied text and images in your clipboard history.";
+"Capture a region, a screen or a window, then edit or save it." = "Capture a region, a screen or a window, then edit or save it.";
+"Copy text from images with on-device recognition." = "Copy text from images with on-device recognition.";
+"Firr processes your history and images on this Mac. No account, cloud upload or telemetry is required." = "Firr processes your history and images on this Mac. No account, cloud upload or telemetry is required.";
+"Use the Firr menu bar icon to open history. Press ⌘Q to quit." = "Use the Firr menu bar icon to open history. Press ⌘Q to quit.";
+"Choose your permissions" = "Choose your permissions";
+"You can finish setup now and grant access when you first use a feature." = "You can finish setup now and grant access when you first use a feature.";
+"Screen Recording is used only for screenshots and screen text recognition. Firr does not record video." = "Screen Recording is used only for screenshots and screen text recognition. Firr does not record video.";
+"Open Screen Recording Settings" = "Open Screen Recording Settings";
+"Make it yours" = "Make it yours";
+"Press Escape to cancel recording or Delete to clear a shortcut. Screen and window shortcuts start unassigned." = "Press Escape to cancel recording or Delete to clear a shortcut. Screen and window shortcuts start unassigned.";
+"Change capture output, language and module switches in Settings → Capture & OCR." = "Change capture output, language and module switches in Settings → Capture & OCR.";
+"Recognition runs on this Mac. The first request may take longer while macOS prepares recognition." = "Recognition runs on this Mac. The first request may take longer while macOS prepares recognition.";
+"Cancel recognition" = "Cancel recognition";
+
+/* OCR worker lifecycle */
+"Cancel all recognition" = "Cancel all recognition";
+"Unable to recognize text. Try again." = "Unable to recognize text. Try again.";
+
+"This shortcut could not be registered. Choose another shortcut." = "This shortcut could not be registered. Choose another shortcut.";
+
+/* Screenshot and editable canvas interactions */
+"Recognize selection" = "Recognize selection";
+"Pick color" = "Pick color";
+"Pick color from screen" = "Pick color from screen";
+"Save to folder and copy" = "Save to folder and copy";
+"Screenshot folder" = "Screenshot folder";
+"Not selected" = "Not selected";
+"Choose folder…" = "Choose folder…";
+"Editor captures enter history only when exported. Taking a new capture opens a new canvas." = "Editor captures enter history only when exported. Taking a new capture opens a new canvas.";
+"Scrolling capture" = "Scrolling capture";
+"Unable to align these frames. Scroll less and try again." = "Unable to align these frames. Scroll less and try again.";
+"No new content. Scroll down and add another frame." = "No new content. Scroll down and add another frame.";
+"Scroll down in the selected area, then add a frame. Keep some previous content visible." = "Scroll down in the selected area, then add a frame. Keep some previous content visible.";
+"Add frame" = "Add frame";
+"Done" = "Done";
+"Cut break" = "Cut break";
+"Text copied to the clipboard" = "Text copied to the clipboard";
+"Recognized text saved to history" = "Recognized text saved to history";
+"Copy corrected text" = "Copy corrected text";
+"Correct text" = "Correct text";
+"Open in Browser" = "Open in Browser";
+"Unable to open the website." = "Unable to open the website.";
+"Restore unfinished canvases?" = "Restore unfinished canvases?";
+"Restore" = "Restore";
+"Discard" = "Discard";
+"Drag to select text to recognize." = "Drag to select text to recognize.";
+"Add one image at a time." = "Add one image at a time.";
+"Unable to copy to the clipboard. Try again." = "Unable to copy to the clipboard. Try again.";
+"Image too large. Reduce the canvas size and try again." = "Image too large. Reduce the canvas size and try again.";
+"Canvas background" = "Canvas background";
+"Transparent background" = "Transparent background";
+"Enlarge selection" = "Enlarge selection";
+"Shrink selection" = "Shrink selection";
+"Rotate left" = "Rotate left";
+"Rotate right" = "Rotate right";
+"Bring to front" = "Bring to front";
+"Send to back" = "Send to back";
+"Fit" = "Fit";
+"Delete selection" = "Delete selection";
+"Move selection" = "Move selection";
+"Add image" = "Add image";
+"Transform selection" = "Transform selection";
+"Reorder selection" = "Reorder selection";
+"Edit text" = "Edit text";
+"Edit canvas" = "Edit canvas";
+
+/* Screenshot and editable canvas interactions */
+"Retry saving screenshot" = "Retry saving screenshot";
+
+/* Screenshot and editable canvas interactions */
+"Selection actions" = "Selection actions";
+
+"Add break" = "Add break";
+
+"Recognized text" = "Recognized text";
+
+"Image Blur" = "Blur";
+"Flip Horizontal" = "Flip Horizontal";
+"Flip Vertical" = "Flip Vertical";
+"Rotate 90° Clockwise" = "Rotate 90° Clockwise";
+"Rotate 90° Counterclockwise" = "Rotate 90° Counterclockwise";
+"Intensity: %d" = "Intensity: %d";
+"Back to tools" = "Back to tools";
+"More tools and style" = "More tools and style";
+"Scan text" = "Scan text";
+"Step tag" = "Step tag";
+"Eyedropper" = "Eyedropper";
+"Tools" = "Tools";
+"Canvas" = "Canvas";
+"Fill canvas" = "Fill canvas";
+"Fit canvas to image" = "Fit canvas to image";
+"Shortcuts & Actions" = "Shortcuts & Actions";
+"Capture Options" = "Capture Options";
+"Permissions & Setup" = "Permissions & Setup";
+"Setup Guide" = "Setup Guide";
+
+"Hold ⌘Q to quit" = "Hold ⌘Q to quit";
+
+
+"Multiple" = "Multiple";
+
+"Text format" = "Text format";
+
+"Font size" = "Font size";
+
+"Return: new line · ⌘Return / Esc: submit" = "Return: new line · ⌘Return / Esc: submit";
+
+"Enter a positive step number." = "Enter a positive step number.";
+
+"Click to copy" = "Click to copy";
+
+"Copy region as PNG" = "Copy region as PNG";
+
+"Copy objects as PNG" = "Copy objects as PNG";
+
+"Copy canvas as PNG" = "Copy canvas as PNG";
+
+"Duplicate editable objects" = "Duplicate editable objects";
+
+/* Canvas storage and resource limits */
+"Canvas storage is full. Remove unneeded image history before trying again." = "Canvas storage is full. Remove unneeded image history before trying again.";
+"This canvas was saved by a newer version of Firr. Update Firr to edit it." = "This canvas was saved by a newer version of Firr. Update Firr to edit it.";
+"The editable canvas could not be read. The original image is still available." = "The editable canvas could not be read. The original image is still available.";
+"Close a canvas before opening another. Up to 8 canvases can be open at once." = "Close a canvas before opening another. Up to 8 canvases can be open at once.";
+
+"Rounded rectangle" = "Rounded rectangle";
+"Ellipse" = "Ellipse";
+"Shape" = "Shape";
+
+"Spotlight" = "Spotlight";
+
+"Free draw" = "Free draw";
+
+"Remove effect" = "Remove effect";
+
+/* Region translation */
+"Translate region" = "Translate region";
+"Translate region now" = "Translate region now";
+"Translation target language" = "Translation target language";
+"Automatic (Chinese ↔ English)" = "Automatic (Chinese ↔ English)";
+"Original" = "Original";
+"Translation" = "Translation";
+"Copy Original" = "Copy Original";
+"Copy Translation" = "Copy Translation";
+"Translation copied to the clipboard" = "Translation copied to the clipboard";
+"Original text copied to the clipboard" = "Original text copied to the clipboard";
+"Translation saved to history" = "Translation saved to history";
+"Translation saved and copied." = "Translation saved and copied.";
+"Unable to translate text. Check system language settings and try again." = "Unable to translate text. Check system language settings and try again.";
+
+/* Offline privacy redaction */
+"Redact faces" = "Redact faces";
+"Redact chat avatars" = "Redact chat avatars";
+"Find avatars using selected example" = "Find avatars using selected example";
+"No candidates found. Drag a region to add one manually." = "No candidates found. Drag a region to add one manually.";
+"Review every region. Orange candidates need confirmation. Drag to adjust or add regions." = "Review every region. Orange candidates need confirmation. Drag to adjust or add regions.";
+"Adjust region %d" = "Adjust region %d";
+"Redaction style" = "Redaction style";
+"Intensity" = "Intensity";
+"Detecting…" = "Detecting…";
+"Add region" = "Add region";
+"Apply redaction" = "Apply redaction";
+"Apply or cancel redaction review before exporting." = "Apply or cancel redaction review before exporting.";
+
+/* Local sensitive-information redaction */
+"Redact sensitive information" = "Redact sensitive information";
+"%d sensitive regions selected" = "%d sensitive regions selected";
+"Redacting in %d s" = "Redacting in %d s";
+"No regions selected" = "No regions selected";
+"Countdown paused" = "Countdown paused";
+"Click orange regions to exclude or restore them. Activity restarts the five-second countdown." = "Click orange regions to exclude or restore them. Activity restarts the five-second countdown.";
+"%d text fragments could not be located safely. Redact them manually." = "%d text fragments could not be located safely. Redact them manually.";
+"Resume sensitive review" = "Resume sensitive review";
+"Redact now" = "Redact now";
+"Sensitive text could not be located safely. Please redact it manually." = "Sensitive text could not be located safely. Please redact it manually.";
+"No sensitive information found." = "No sensitive information found.";
+
+"Ruler" = "Ruler";
+
+"Measure distance" = "Measure distance";
+
+"Distance (px)" = "Distance (px)";
+
+"Enter a non-negative distance in px." = "Enter a non-negative distance in px.";
+
+"Edit arrow" = "Edit arrow";
+
+"Delete node" = "Delete node";
+
+"Hold to configure" = "Hold to configure";
+"⌘-click or hold to configure" = "⌘-click or hold to configure";
+
+"Tool settings" = "Tool settings";
+
+"⌘Return: new line · Return / Esc: submit" = "⌘Return: new line · Return / Esc: submit";
+
+"Recognizing…" = "Recognizing…";
+
+"Install the required system translation languages, then try again." = "Install the required system translation languages, then try again.";
+
+"System Settings → General → Language & Region → Translation Languages" = "System Settings → General → Language & Region → Translation Languages";
+
+"Settings recovered after a window error." = "Settings recovered after a window error.";
+
+"Capture" = "Capture";
+
+"Show more" = "Show more";
+
+"Show less" = "Show less";
+
+"No faces found." = "No faces found.";
+
+"No chat avatars found." = "No chat avatars found.";
+
+"OCR line breaks" = "OCR line breaks";
+
+"Line break mode" = "Line break mode";
+
+"Auto" = "Auto";
+
+"Keep physical lines" = "Keep physical lines";
+
+"Natural flow" = "Natural flow";
+
+"Keep line breaks" = "Keep line breaks";
+
+"Remove line breaks" = "Remove line breaks";
+
+"First recognition may take longer. Still processing…" = "First recognition may take longer. Still processing…";
+
+"Window on top" = "Window on top";
+
+"While using Firr" = "While using Firr";
+
+"Always on top" = "Always on top";
+
+"Keep window on top" = "Keep window on top";
+
+"Stop keeping window on top" = "Stop keeping window on top";
+
+"Zoom scroll direction" = "Zoom scroll direction";
+
+"Scroll up to zoom in" = "Scroll up to zoom in";
+
+"Scroll up to zoom out" = "Scroll up to zoom out";
+
+"Magnifier" = "Magnifier";
+
+"Magnification" = "Magnification";
+
+// Toolbar customization
+"Edit toolbar" = "Edit toolbar";
+"Choose resident tools. Drag rows to reorder tools and separators." = "Choose resident tools. Drag rows to reorder tools and separators.";
+"Keep in toolbar" = "Keep in toolbar";
+"Keep %@ in toolbar" = "Keep %@ in toolbar";
+"Separator" = "Separator";
+"Move up" = "Move up";
+"Move down" = "Move down";
+"Restore defaults" = "Restore defaults";
+"Shapes" = "Shapes";
+"Selected" = "Selected";
+
+"Copied to clipboard" = "Copied to clipboard";
+
+"Local diagnostics" = "Local diagnostics";
+
+"Record errors and memory diagnostics" = "Record errors and memory diagnostics";
+
+"Keep the last 30 days locally. Clipboard contents, recognized text and screenshots are not recorded." = "Keep the last 30 days locally. Clipboard contents, recognized text and screenshots are not recorded.";
+
+"Export diagnostics…" = "Export diagnostics…";
+
+"Exporting diagnostics…" = "Exporting diagnostics…";
+
+"Diagnostics exported." = "Diagnostics exported.";
+
+"Unable to export diagnostics. Try another location." = "Unable to export diagnostics. Try another location.";
+
+/* Save annotated image to Photos */
+"Save to Photos" = "Save to Photos";
+"Saving to Photos…" = "Saving to Photos…";
+"Saved to Photos." = "Saved to Photos.";
+"Photos is unavailable. Save the image to a file instead." = "Photos is unavailable. Save the image to a file instead.";
+"Unable to save to Photos. Try again or save to a file." = "Unable to save to Photos. Try again or save to a file.";
+"Saved to Photos, but unable to add it to history." = "Saved to Photos, but unable to add it to history.";
+"Photos has not confirmed saving. Check Photos before trying again." = "Photos has not confirmed saving. Check Photos before trying again.";
+
+"Paste and Search" = "Paste and Search";
+"No browsers available" = "No browsers available";
+"Allow Firr in Accessibility to paste and search in a browser." = "Allow Firr in Accessibility to paste and search in a browser.";
+"Could not focus the browser's address field. Try again." = "Could not focus the browser's address field. Try again.";
+"No text to search." = "No text to search.";
+
+/* Startup Home */
+"Minimalist clipboard history and instant capture" = "Minimalist clipboard history and instant capture";
+"Runs silently in the background, ready whenever you need it." = "Runs silently in the background, ready whenever you need it.";
+"Firr will start silently in the menu bar on login." = "Firr will start silently in the menu bar on login.";
+"Enable" = "Enable";
+"Enabled" = "Enabled";
+"Clipboard History" = "Clipboard History";
+"Screen Capture" = "Screen Capture";
+"100% Local" = "100% Local";
+"On-device" = "On-device";
+"Try Firr" = "Try Firr";
+
+
+"Distance and unit" = "Distance and unit";
+"Enter a non-negative distance and unit, e.g. 12.5 cm." = "Enter a non-negative distance and unit, e.g. 12.5 cm.";
+
+"Image repair is in progress. Please try again when it finishes." = "Image repair is in progress. Please try again when it finishes.";
+
+"Arrow style" = "Arrow style";
+"Line arrow" = "Line arrow";
+"Tapered arrow" = "Tapered arrow";
+"Image corners" = "Image corners";
+"Rounded corners" = "Rounded corners";
+"Square corners" = "Square corners";

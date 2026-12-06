@@ -1,0 +1,181 @@
+import Testing
+import AppKit
+@testable import Firr
+
+nonisolated struct CaptureGeometryTests {
+  @Test func convertsRetinaSelectionFromBottomLeftToDisplayTopLeft() throws {
+    let plan = try #require(CapturePlan(region: CGRect(x: 100, y: 200, width: 300, height: 150), displays: [
+      CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900), scale: 2)
+    ]))
+    #expect(plan.width == 600 && plan.height == 300 && plan.scale == 2)
+    #expect(plan.tiles[0].source == CGRect(x: 100, y: 550, width: 300, height: 150))
+    #expect(plan.tiles[0].destination == CGRect(x: 0, y: 0, width: 600, height: 300))
+  }
+  @Test func compositesNegativeOriginMixedScaleScreensAtHighestScaleWithoutSeams() throws {
+    let plan = try #require(CapturePlan(region: CGRect(x: -200, y: 100, width: 400, height: 300), displays: [
+      CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900), scale: 2),
+      CaptureDisplay(id: 2, frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), scale: 1)
+    ]))
+    #expect(plan.width == 800 && plan.height == 600)
+    #expect(plan.tiles[0].source == CGRect(x: 0, y: 500, width: 200, height: 300))
+    #expect(plan.tiles[1].source == CGRect(x: 1720, y: 680, width: 200, height: 300))
+    #expect(plan.tiles[1].destination.maxX == plan.tiles[0].destination.minX)
+    #expect(plan.tiles[1].destination == CGRect(x: 0, y: 0, width: 400, height: 600))
+  }
+  @Test func handlesScreenAbovePrimaryAndTransparentGaps() throws {
+    let plan = try #require(CapturePlan(region: CGRect(x: 100, y: 800, width: 300, height: 500), displays: [
+      CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900), scale: 2),
+      CaptureDisplay(id: 2, frame: CGRect(x: 0, y: 1000, width: 1920, height: 1080), scale: 1)
+    ]))
+    #expect(plan.tiles[0].destination == CGRect(x: 0, y: 0, width: 600, height: 200))
+    #expect(plan.tiles[1].source == CGRect(x: 100, y: 780, width: 300, height: 300))
+    #expect(plan.tiles[1].destination == CGRect(x: 0, y: 400, width: 600, height: 600))
+    #expect(plan.height == 1000)
+  }
+  @Test func ignoresUntouchedHigherScaleScreensAndRejectsInvalidRegions() throws {
+    let displays = [CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 1),
+                    CaptureDisplay(id: 2, frame: CGRect(x: 100, y: 0, width: 100, height: 100), scale: 2)]
+    #expect(try #require(CapturePlan(region: CGRect(x: 0, y: 0, width: 50, height: 50), displays: displays)).scale == 1)
+    #expect(CapturePlan(region: .zero, displays: displays) == nil)
+    #expect(CapturePlan(region: CGRect(x: 500, y: 500, width: 50, height: 50), displays: displays) == nil)
+    #expect(CapturePlan(region: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 50), displays: displays) == nil)
+  }
+  @Test @MainActor func preservesDistinctQueuedEventCoordinates() throws {
+    let window = NSWindow(contentRect: CGRect(x: 100, y: 200, width: 300, height: 300),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 10, y: 20),
+      modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 1, clickCount: 1, pressure: 1))
+    let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: CGPoint(x: 70, y: 80),
+      modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 2, clickCount: 1, pressure: 0))
+    let start = RegionSelection.screenPoint(for: down, in: window)
+    let end = RegionSelection.screenPoint(for: up, in: window)
+    #expect(start == CGPoint(x: 110, y: 220))
+    #expect(end == CGPoint(x: 170, y: 280))
+    #expect(start != end)
+  }
+
+}
+
+extension NativeApplicationTests {
+  @Suite(.serialized) @MainActor struct RegionSelectionPresentationTests {
+    @Test func regionSelectionCommitsOnlyAfterMouseRelease() throws {
+      let selection = RegionSelection(displays: [])
+      let overlay = SelectionOverlayView(frame: CGRect(x: 0, y: 0, width: 300, height: 200),
+        displayOrigin: CGPoint(x: 100, y: 200), selection: selection)
+      let window = NSWindow(contentRect: CGRect(x: 100, y: 200, width: 300, height: 200),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false; window.contentView = overlay
+      defer { selection.cancel(); window.close() }
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      }
+      overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 20, y: 30)))
+      overlay.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: 200, y: 120)))
+      #expect(results.isEmpty)
+      overlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 200, y: 120)))
+      #expect(results.count == 1)
+      #expect(try #require(results.first ?? nil).region == CGRect(x: 120, y: 230, width: 180, height: 90))
+    }
+
+    @Test func presentsAllFrozenDisplaysWithoutWindowAnimationAndCleansUpOnEscape() throws {
+      let displays = ScreenCaptureService.displays
+      try #require(!displays.isEmpty)
+      let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(NSColor.red.cgColor)
+      context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+      let image = try #require(context.makeImage())
+      let existing = Set(NSApp.windows.map(\.windowNumber))
+      var presented: [NSWindow] = []
+      var firstDraws = 0
+      var completions = 0
+      let selection = RegionSelection(displays: displays,
+        frozenImages: Dictionary(uniqueKeysWithValues: displays.map { ($0.id, image) })) {
+          firstDraws += 1
+          presented = NSApp.windows.filter { !existing.contains($0.windowNumber) && $0.isVisible }
+          #expect(presented.count == displays.count)
+          for display in displays {
+            let panel = presented.first { $0.frame == display.frame }
+            #expect(panel != nil)
+            #expect(panel?.animationBehavior == NSWindow.AnimationBehavior.none)
+            #expect(panel?.isOpaque == true)
+            #expect(panel?.contentView?.bounds.size == display.frame.size)
+          }
+        }
+      defer { selection.cancel() }
+      selection.show { result in
+        completions += 1
+        #expect(result == nil)
+      }
+      #expect(firstDraws == 1)
+      let panel = try #require(presented.first)
+      let responder = try #require(panel.firstResponder as? NSView)
+      // Exercise the same responder action as Esc, without posting global input.
+      responder.cancelOperation(nil)
+      #expect(completions == 1)
+      #expect(presented.allSatisfy { !$0.isVisible && $0.contentView == nil })
+      #expect(selection.selectedRegion == nil)
+      selection.cancel()
+      #expect(completions == 1 && firstDraws == 1)
+    }
+
+    @Test func selectedRegionDrawsRoundedMaskInsideAndKeepsOutsideUnchanged() throws {
+      let selection = RegionSelection(displays: [])
+      selection.begin(at: CGPoint(x: 80, y: 80))
+      selection.drag(to: CGPoint(x: 180, y: 160))
+      let overlay = SelectionOverlayView(frame: CGRect(x: 0, y: 0, width: 300, height: 250),
+                                         displayOrigin: .zero, selection: selection)
+      let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 250,
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                 isPlanar: false, colorSpaceName: .deviceRGB,
+                                                 bytesPerRow: 0, bitsPerPixel: 0))
+      bitmap.bitmapData!.initialize(repeating: 0, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      overlay.draw(overlay.bounds)
+      NSGraphicsContext.restoreGraphicsState()
+      let outside = try #require(bitmap.colorAt(x: 20, y: 20)?.alphaComponent)
+      let inside = try #require(bitmap.colorAt(x: 120, y: 120)?.alphaComponent)
+      let borderValues = (78...81).compactMap { bitmap.colorAt(x: $0, y: 100)?.alphaComponent }
+      let border = try #require(borderValues.max())
+      #expect(outside == 0)
+      #expect(inside > 0.08 && inside < 0.16)
+      #expect(border > 0.9)
+      for corner in [CGPoint(x: 80, y: 80), CGPoint(x: 179, y: 80),
+                     CGPoint(x: 80, y: 159), CGPoint(x: 179, y: 159)] {
+        let alpha = try #require(bitmap.colorAt(x: Int(corner.x), y: bitmap.pixelsHigh - 1 - Int(corner.y))?.alphaComponent)
+        #expect(alpha == 0)
+      }
+    }
+
+    @Test func squareCornerStyleDrawsSharpSelectionCorners() throws {
+      let selection = RegionSelection(displays: [], cornerStyle: .square)
+      selection.begin(at: CGPoint(x: 80, y: 80))
+      selection.drag(to: CGPoint(x: 180, y: 160))
+      let overlay = SelectionOverlayView(frame: CGRect(x: 0, y: 0, width: 300, height: 250),
+                                         displayOrigin: .zero, selection: selection, cornerStyle: .square)
+      let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 250,
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                 isPlanar: false, colorSpaceName: .deviceRGB,
+                                                 bytesPerRow: 0, bitsPerPixel: 0))
+      bitmap.bitmapData!.initialize(repeating: 0, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      overlay.draw(overlay.bounds)
+      NSGraphicsContext.restoreGraphicsState()
+      for corner in [CGPoint(x: 80, y: 80), CGPoint(x: 179, y: 80),
+                     CGPoint(x: 80, y: 159), CGPoint(x: 179, y: 159)] {
+        let alpha = try #require(bitmap.colorAt(x: Int(corner.x), y: bitmap.pixelsHigh - 1 - Int(corner.y))?.alphaComponent)
+        #expect(alpha > 0.05)
+      }
+    }
+  }
+}
