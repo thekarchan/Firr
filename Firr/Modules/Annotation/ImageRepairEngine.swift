@@ -840,34 +840,64 @@ nonisolated enum ImageRepairEngine {
 
   private static func periodicShifts(_ raster: Raster, samples: [Int], plane: Plane, work: Work) throws -> [Shift] {
     guard samples.count >= 32 else { return [] }
+    let w = raster.width, h = raster.height
+    var sampleX = [Int](); sampleX.reserveCapacity(samples.count)
+    var sampleY = [Int](); sampleY.reserveCapacity(samples.count)
+    var sampleP = [SIMD4<Float>](); sampleP.reserveCapacity(samples.count)
+    for i in samples {
+      sampleX.append(i % w)
+      sampleY.append(i / w)
+      sampleP.append(raster.pixels[i])
+    }
+    let sampleCount = samples.count
     var result = [Shift]()
     // Short displacements first preserve the fundamental phase, not an average
     // of neighboring periods. Two-dimensional offsets cover oblique stripes.
-    for radius in 2...128 {
-      try work.check()
-      for dx in 0...radius {
-        for dy in [-radius + dx, radius - dx] where dx > 0 || dy > 0 {
-          var sum: Float = 0, rawSum: Float = 0, count: Float = 0, bad = 0, rawBad = 0
-          for i in samples {
-            let x = i % raster.width, y = i / raster.width, px = x + dx, py = y + dy
-            guard raster.valid(px, py) else { continue }
-            let raw = raster.pixels[i] - raster.pixels[raster.index(px, py)]
-            let delta = raw - plane.at(x, y) + plane.at(px, py)
-            let e = error(delta)
-            sum += e; count += 1
-            rawSum += error(raw)
-            if e > 3 { bad += 1 }
-            if error(raw) > 3 { rawBad += 1 }
-            if (bad > 0 && rawBad > 0) || (count >= 8 && min(sum, rawSum) / count > 0.5) { break }
-            if count == 384 { break }
-          }
-          if count >= 96, (sum / count <= 0.5 && bad == 0) || (rawSum / count <= 0.5 && rawBad == 0) {
-            if !result.contains(where: { $0.dx == dx && $0.dy == dy }) { result.append(Shift(dx: dx, dy: dy, usePlane: rawBad != 0 || sum < rawSum)) }
-            if result.count == 12 { return result }
+    try raster.pixels.withUnsafeBufferPointer { pixBuf in
+      try raster.hole.withUnsafeBufferPointer { holeBuf in
+        try sampleX.withUnsafeBufferPointer { sxBuf in
+          try sampleY.withUnsafeBufferPointer { syBuf in
+            try sampleP.withUnsafeBufferPointer { spBuf in
+              for radius in 2...128 {
+                try work.check()
+                for dx in 0...radius {
+                  let dyA = -radius + dx
+                  let dyB = radius - dx
+                  let dyCount = (dyA == dyB) ? 1 : 2
+                  for dyIdx in 0..<dyCount {
+                    let dy = dyIdx == 0 ? dyA : dyB
+                    guard dx > 0 || dy > 0 else { continue }
+                    let planeDelta = plane.x * Float(dx) + plane.y * Float(dy)
+                    var sum: Float = 0, rawSum: Float = 0, count: Float = 0, bad = 0, rawBad = 0
+                    for s in 0..<sampleCount {
+                      let px = sxBuf[s] + dx, py = syBuf[s] + dy
+                      guard px >= 0, py >= 0, px < w, py < h else { continue }
+                      let pi = py * w + px
+                      guard !holeBuf[pi] else { continue }
+                      let raw = spBuf[s] - pixBuf[pi]
+                      let delta = raw + planeDelta
+                      let e = error(delta)
+                      let re = error(raw)
+                      sum += e; rawSum += re; count += 1
+                      if e > 3 { bad += 1 }
+                      if re > 3 { rawBad += 1 }
+                      if (bad > 0 && rawBad > 0) || (count >= 8 && min(sum, rawSum) > 0.5 * count) { break }
+                      if count == 384 { break }
+                    }
+                    if count >= 96, (sum <= 0.5 * count && bad == 0) || (rawSum <= 0.5 * count && rawBad == 0) {
+                      if !result.contains(where: { $0.dx == dx && $0.dy == dy }) {
+                        result.append(Shift(dx: dx, dy: dy, usePlane: rawBad != 0 || sum < rawSum))
+                      }
+                      if result.count == 12 { return }
+                    }
+                  }
+                }
+                if radius >= 32, result.count >= 4 { break }
+              }
+            }
           }
         }
       }
-      if radius >= 32, result.count >= 4 { break }
     }
     return result
   }
@@ -876,20 +906,32 @@ nonisolated enum ImageRepairEngine {
     let w = raster.width, h = raster.height
     var result = raster.pixels
     var sum = [SIMD4<Float>](repeating: .zero, count: w * h), weight = [Float](repeating: 0, count: w * h)
-    for vertical in [false, true] {
-      for reverse in [false, true] {
-        let lines = vertical ? w : h, length = vertical ? h : w
-        for line in 0..<lines {
-          var nearest: (index: Int, position: Int)?
-          for step in 0..<length {
-            let p = reverse ? length - step - 1 : step, x = vertical ? line : p, y = vertical ? p : line
-            let i = raster.index(x, y)
-            if !raster.hole[i] { nearest = (i, p) }
-            else if let nearest {
-              let distance = Float(abs(p - nearest.position)), factor = 1 / (distance * distance)
-              let px = nearest.index % w, py = nearest.index / w
-              sum[i] += (raster.pixels[nearest.index] + plane.at(x, y) - plane.at(px, py)) * factor
-              weight[i] += factor
+    raster.pixels.withUnsafeBufferPointer { pixBuf in
+      raster.hole.withUnsafeBufferPointer { holeBuf in
+        sum.withUnsafeMutableBufferPointer { sumBuf in
+          weight.withUnsafeMutableBufferPointer { weightBuf in
+            for vertical in [false, true] {
+              let planeStep = vertical ? plane.y : plane.x
+              let lines = vertical ? w : h, length = vertical ? h : w
+              for reverse in [false, true] {
+                for line in 0..<lines {
+                  var nearestIndex = -1
+                  var nearestPos = 0
+                  for step in 0..<length {
+                    let p = reverse ? length - step - 1 : step
+                    let i = vertical ? (p * w + line) : (line * w + p)
+                    if !holeBuf[i] {
+                      nearestIndex = i
+                      nearestPos = p
+                    } else if nearestIndex >= 0 {
+                      let delta = Float(p - nearestPos)
+                      let factor = 1.0 / (delta * delta)
+                      sumBuf[i] += (pixBuf[nearestIndex] + planeStep * delta) * factor
+                      weightBuf[i] += factor
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -905,27 +947,39 @@ nonisolated enum ImageRepairEngine {
   private static func synthesize(_ raster: Raster, initialized: [SIMD4<Float>], work: Work) throws -> [SIMD4<Float>] {
     var levels = [(raster, initialized)]
     while levels.count < 3, let last = levels.last, min(last.0.width, last.0.height) >= 64 {
-      let old = last.0, w = old.width / 2, h = old.height / 2
-      var pixels = [SIMD4<Float>](), hole = [Bool](), initial = [SIMD4<Float>]()
-      for y in 0..<h {
-        for x in 0..<w {
-          let ids = [old.index(x * 2, y * 2), old.index(x * 2 + 1, y * 2), old.index(x * 2, y * 2 + 1), old.index(x * 2 + 1, y * 2 + 1)]
-          pixels.append(ids.reduce(.zero) { $0 + old.pixels[$1] } / 4)
-          initial.append(ids.reduce(.zero) { $0 + last.1[$1] } / 4)
-          hole.append(ids.contains { old.hole[$0] })
+      let old = last.0, ow = old.width, w = ow / 2, h = old.height / 2
+      var pixels = [SIMD4<Float>](); pixels.reserveCapacity(w * h)
+      var hole = [Bool](); hole.reserveCapacity(w * h)
+      var initial = [SIMD4<Float>](); initial.reserveCapacity(w * h)
+      old.pixels.withUnsafeBufferPointer { oldPix in
+        last.1.withUnsafeBufferPointer { oldInit in
+          old.hole.withUnsafeBufferPointer { oldHole in
+            for y in 0..<h {
+              let r0 = (y * 2) * ow
+              let r1 = r0 + ow
+              for x in 0..<w {
+                let x2 = x * 2
+                let i0 = r0 + x2, i1 = i0 + 1, i2 = r1 + x2, i3 = i2 + 1
+                pixels.append((oldPix[i0] + oldPix[i1] + oldPix[i2] + oldPix[i3]) * 0.25)
+                initial.append((oldInit[i0] + oldInit[i1] + oldInit[i2] + oldInit[i3]) * 0.25)
+                hole.append(oldHole[i0] || oldHole[i1] || oldHole[i2] || oldHole[i3])
+              }
+            }
+          }
         }
       }
       levels.append((Raster(width: w, height: h, pixels: pixels, hole: hole), initial))
     }
     var previous: (pixels: [SIMD4<Float>], width: Int, height: Int)?
     var seed: UInt64 = 0xF177C0DE
-    func random(_ upper: Int) -> Int {
+    @inline(__always) func random(_ upper: Int) -> Int {
       seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
       return Int(seed % UInt64(max(1, upper)))
     }
     for (level, initial) in levels.reversed() {
       try work.check()
       let w = level.width, h = level.height
+      let iw = w + 1
       var result = initial
       if let previous {
         for i in result.indices where level.hole[i] {
@@ -937,82 +991,131 @@ nonisolated enum ImageRepairEngine {
           }
         }
       }
-      var integral = [Int](repeating: 0, count: (w + 1) * (h + 1))
-      for y in 0..<h {
-        var row = 0
-        for x in 0..<w { row += level.hole[level.index(x, y)] ? 1 : 0; integral[(y + 1) * (w + 1) + x + 1] = integral[y * (w + 1) + x + 1] + row }
-      }
-      func donor(_ x: Int, _ y: Int) -> Bool {
-        guard x >= 3, y >= 3, x + 3 < w, y + 3 < h else { return false }
-        let a = (y - 3) * (w + 1), b = (y + 4) * (w + 1)
-        return integral[b + x + 4] - integral[a + x + 4] - integral[b + x - 3] + integral[a + x - 3] == 0
+      var integral = [Int](repeating: 0, count: iw * (h + 1))
+      var weights = [Float](repeating: 1.0, count: w * h)
+      level.hole.withUnsafeBufferPointer { holeBuf in
+        integral.withUnsafeMutableBufferPointer { intBuf in
+          weights.withUnsafeMutableBufferPointer { wtBuf in
+            for y in 0..<h {
+              var row = 0
+              let rowBase = y * w
+              let prevInt = y * iw
+              let currInt = prevInt + iw
+              for x in 0..<w {
+                let idx = rowBase + x
+                if holeBuf[idx] {
+                  row += 1
+                  wtBuf[idx] = 0.15
+                }
+                intBuf[currInt + x + 1] = intBuf[prevInt + x + 1] + row
+              }
+            }
+          }
+        }
       }
       var donors = [Int]()
-      for y in stride(from: 3, to: h - 3, by: 2) {
-        for x in stride(from: 3, to: w - 3, by: 2) where donor(x, y) { donors.append(level.index(x, y)) }
+      donors.reserveCapacity((w * h) / 4)
+      integral.withUnsafeBufferPointer { intBuf in
+        for y in stride(from: 3, to: h - 3, by: 2) {
+          let a = (y - 3) * iw, b = (y + 4) * iw
+          let rowBase = y * w
+          for x in stride(from: 3, to: w - 3, by: 2) {
+            if intBuf[b + x + 4] - intBuf[a + x + 4] - intBuf[b + x - 3] + intBuf[a + x - 3] == 0 {
+              donors.append(rowBase + x)
+            }
+          }
+        }
       }
       guard !donors.isEmpty else { previous = (result, w, h); continue }
       let gw = (w + 3) / 4, gh = (h + 3) / 4
       var field = [Int](repeating: -1, count: gw * gh)
+      let totalPixels = w * h
       for iteration in 0..<5 {
         try work.check()
         let reverse = iteration % 2 == 1
-        for row in 0..<gh {
-          let gy = reverse ? gh - row - 1 : row
-          for column in 0..<gw {
-            let gx = reverse ? gw - column - 1 : column, x = min(w - 4, gx * 4 + 2), y = min(h - 4, gy * 4 + 2)
-            guard x >= 3, y >= 3 else { continue }
-            let t = level.index(x, y)
-            if !level.hole[t] && !(-3...3).contains(where: { dy in (-3...3).contains { dx in level.hole[level.index(x + dx, y + dy)] } }) { continue }
-            let fi = gy * gw + gx
-            func score(_ candidate: Int, cutoff: Float) -> Float {
-              let cx = candidate % w, cy = candidate / w
-              guard donor(cx, cy) else { return .greatestFiniteMagnitude }
-              var sum: Float = 0
-              for dy in -3...3 {
-                for dx in -3...3 {
-                  let a = level.index(x + dx, y + dy), b = level.index(cx + dx, cy + dy)
-                  let d = result[a] - level.pixels[b]
-                  sum += (abs(d.x) + abs(d.y) + abs(d.z) + abs(d.w)) * (level.hole[a] ? 0.15 : 1)
+        let stepDir = reverse ? 1 : -1
+        level.pixels.withUnsafeBufferPointer { pixBuf in
+          result.withUnsafeBufferPointer { resBuf in
+            weights.withUnsafeBufferPointer { wtBuf in
+              integral.withUnsafeBufferPointer { intBuf in
+                donors.withUnsafeBufferPointer { donorBuf in
+                  @inline(__always) func isDonor(_ x: Int, _ y: Int) -> Bool {
+                    guard x >= 3, y >= 3, x + 3 < w, y + 3 < h else { return false }
+                    let a = (y - 3) * iw, b = (y + 4) * iw
+                    return intBuf[b + x + 4] - intBuf[a + x + 4] - intBuf[b + x - 3] + intBuf[a + x - 3] == 0
+                  }
+                  for row in 0..<gh {
+                    let gy = reverse ? gh - row - 1 : row
+                    for column in 0..<gw {
+                      let gx = reverse ? gw - column - 1 : column
+                      let x = min(w - 4, gx * 4 + 2), y = min(h - 4, gy * 4 + 2)
+                      guard x >= 3, y >= 3 else { continue }
+                      // O(1) integral-image check: skip 7x7 patch if it contains zero hole pixels.
+                      if isDonor(x, y) { continue }
+                      let fi = gy * gw + gx
+                      @inline(__always) func score(_ candidate: Int, cutoff: Float) -> Float {
+                        let cx = candidate % w, cy = candidate / w
+                        guard isDonor(cx, cy) else { return .greatestFiniteMagnitude }
+                        var sum: Float = 0
+                        var aRow = (y - 3) * w + (x - 3)
+                        var bRow = (cy - 3) * w + (cx - 3)
+                        for _ in 0..<7 {
+                          for dx in 0..<7 {
+                            let d = resBuf[aRow + dx] - pixBuf[bRow + dx]
+                            sum += (abs(d.x) + abs(d.y) + abs(d.z) + abs(d.w)) * wtBuf[aRow + dx]
+                          }
+                          if sum > cutoff { return sum }
+                          aRow += w
+                          bRow += w
+                        }
+                        return sum
+                      }
+                      var best = field[fi] >= 0 ? field[fi] : donorBuf[random(donorBuf.count)]
+                      var bestScore = score(best, cutoff: .greatestFiniteMagnitude)
+                      @inline(__always) func consider(_ candidate: Int) {
+                        guard candidate >= 0, candidate < totalPixels else { return }
+                        let s = score(candidate, cutoff: bestScore)
+                        if s < bestScore { best = candidate; bestScore = s }
+                      }
+                      let nx1 = gx + stepDir
+                      if nx1 >= 0, nx1 < gw {
+                        let candidate = field[gy * gw + nx1]
+                        if candidate >= 0 { consider(candidate + (gx - nx1) * 4) }
+                      }
+                      let ny2 = gy + stepDir
+                      if ny2 >= 0, ny2 < gh {
+                        let candidate = field[ny2 * gw + gx]
+                        if candidate >= 0 { consider(candidate + (gy - ny2) * 4 * w) }
+                      }
+                      consider(donorBuf[random(donorBuf.count)])
+                      var radius = max(w, h)
+                      while radius >= 1 {
+                        let cx = best % w + random(radius * 2 + 1) - radius
+                        let cy = best / w + random(radius * 2 + 1) - radius
+                        if isDonor(cx, cy) { consider(cy * w + cx) }
+                        radius /= 2
+                      }
+                      field[fi] = best
+                    }
+                  }
                 }
-                if sum > cutoff { break }
-              }
-              return sum
-            }
-            var best = field[fi] >= 0 ? field[fi] : donors[random(donors.count)]
-            var bestScore = score(best, cutoff: .greatestFiniteMagnitude)
-            func consider(_ candidate: Int) {
-              guard candidate >= 0, candidate < w * h else { return }
-              let s = score(candidate, cutoff: bestScore)
-              if s < bestScore { best = candidate; bestScore = s }
-            }
-            for (nx, ny) in [(gx + (reverse ? 1 : -1), gy), (gx, gy + (reverse ? 1 : -1))] {
-              if nx >= 0, ny >= 0, nx < gw, ny < gh {
-                let candidate = field[ny * gw + nx]
-                if candidate >= 0 { consider(candidate + (gx - nx) * 4 + (gy - ny) * 4 * w) }
               }
             }
-            consider(donors[random(donors.count)])
-            var radius = max(w, h)
-            while radius >= 1 {
-              let cx = best % w + random(radius * 2 + 1) - radius
-              let cy = best / w + random(radius * 2 + 1) - radius
-              if donor(cx, cy) { consider(level.index(cx, cy)) }
-              radius /= 2
-            }
-            field[fi] = best
           }
         }
         for y in 0..<h {
-          for x in 0..<w where level.hole[level.index(x, y)] {
-            let gx = min(gw - 1, x / 4), gy = min(gh - 1, y / 4), match = field[gy * gw + gx]
+          let rowBase = y * w
+          let gy = min(gh - 1, y / 4)
+          let cy = min(h - 4, gy * 4 + 2)
+          for x in 0..<w where level.hole[rowBase + x] {
+            let gx = min(gw - 1, x / 4), match = field[gy * gw + gx]
             if match >= 0 {
-              let cx = min(w - 4, gx * 4 + 2), cy = min(h - 4, gy * 4 + 2)
+              let cx = min(w - 4, gx * 4 + 2)
               let sx = match % w + x - cx, sy = match / w + y - cy
               if level.valid(sx, sy) {
-                let candidateColor = level.pixels[level.index(sx, sy)]
-                if error(candidateColor - initial[level.index(x, y)]) <= 48 {
-                  result[level.index(x, y)] = candidateColor
+                let candidateColor = level.pixels[sy * w + sx]
+                if error(candidateColor - initial[rowBase + x]) <= 48 {
+                  result[rowBase + x] = candidateColor
                 }
               }
             }

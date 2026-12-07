@@ -1905,12 +1905,4 @@ struct AnnotationEditorView: View {
     }
   }
 
-  private func toggleZoom() {
-    if session.zoom <= 0.05 {
-      session.zoomToActual()
-    } else {
-      session.zoomToFit()
-    }
-  }
-
 }

@@ -69,14 +69,6 @@ import os
     func toKeyEquivalent() -> KeyEquivalent? {
       KeyboardMap.shared.currentASCIICapableCharacter(for: carbonKeyCode, modifiers: .cocoa([]))?.first.map { KeyEquivalent($0) }
     }
-    func toEventModifiers() -> SwiftUI.EventModifiers {
-      var flags: SwiftUI.EventModifiers = []
-      if modifiers.contains(.command) { flags.insert(.command) }
-      if modifiers.contains(.control) { flags.insert(.control) }
-      if modifiers.contains(.option) { flags.insert(.option) }
-      if modifiers.contains(.shift) { flags.insert(.shift) }
-      return flags
-    }
   }
   private struct Registration { let id: UInt32; let reference: EventHotKeyRef }
   private static var registrations: [Name: Registration] = [:]

@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 @Observable
-class PasteStack: Identifiable, Hashable {
+class PasteStack: Identifiable, Equatable {
   private static var listener: Any?
 
   static func initializeIfNeeded() {
@@ -42,11 +42,4 @@ class PasteStack: Identifiable, Hashable {
       && lhs.items == rhs.items
       && lhs.modifierFlags.rawValue == rhs.modifierFlags.rawValue
   }
-
-  func hash(into hasher: inout Hasher) {
-    hasher.combine(id)
-    hasher.combine(items)
-    hasher.combine(modifierFlags.rawValue)
-  }
-
 }

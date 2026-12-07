@@ -39,8 +39,9 @@ class Search {
       return within.map { SearchResult(object: $0) }
     }
 
+    let mode = Preferences[.searchMode]
     let titleResults: [SearchResult]
-    switch Preferences[.searchMode] {
+    switch mode {
     case .mixed:
       titleResults = mixedSearch(string: string, within: within)
     case .regexp:
@@ -51,12 +52,16 @@ class Search {
       titleResults = simpleSearch(string: string, within: within, options: .caseInsensitive)
     }
     let found = Set(titleResults.map { $0.object.id })
+    let ocrRegex = mode == .regexp ? try? NSRegularExpression(pattern: string) : nil
+    let ocrWords = mode == .regexp ? [] : OCRIndex.queryWords(string)
     let ocrResults = within.filter { item in
       guard !found.contains(item.id), !item.item.ocrSearchIndex.isEmpty else { return false }
-      if Preferences[.searchMode] == .regexp {
-        return item.item.ocrText.range(of: string, options: .regularExpression) != nil
+      if mode == .regexp {
+        guard let ocrRegex else { return false }
+        let text = item.item.ocrText
+        return ocrRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
       }
-      return OCRIndex.matches(string, index: item.item.ocrSearchIndex)
+      return OCRIndex.matches(words: ocrWords, index: item.item.ocrSearchIndex)
     }.map { SearchResult(score: 1, object: $0) }
     // OCR indices never supply ranges into the unrelated display title.
     return titleResults + ocrResults
@@ -77,27 +82,37 @@ class Search {
     of item: Searchable
   ) -> SearchResult? {
     var searchString = searchString
-    if searchString.count > fuzzySearchLimit {
+    if searchString.utf8.count > fuzzySearchLimit, searchString.count > fuzzySearchLimit {
       // shortcut to avoid slow search
       let stopIndex = searchString.index(searchString.startIndex, offsetBy: fuzzySearchLimit)
       searchString = "\(searchString[...stopIndex])"
     }
 
-    if let fuzzyResult = fuse.search(pattern, in: searchString) {
-      return SearchResult(
-        score: fuzzyResult.score,
-        object: item,
-        ranges: fuzzyResult.ranges.map {
-          let startIndex = searchString.startIndex
-          let lowerBound = searchString.index(startIndex, offsetBy: $0.lowerBound)
-          let upperBound = searchString.index(startIndex, offsetBy: $0.upperBound + 1)
-
-          return lowerBound..<upperBound
-        }
-      )
-    } else {
+    guard let fuzzyResult = fuse.search(pattern, in: searchString) else {
       return nil
     }
+    // Single O(N) walk for sorted ranges instead of O(K * N) repeated index(_:offsetBy:),
+    // clamped to endIndex so Unicode case-folding length changes can never trap.
+    var converted: [Range<String.Index>] = []
+    converted.reserveCapacity(fuzzyResult.ranges.count)
+    var currentIndex = searchString.startIndex
+    var currentOffset = 0
+    for range in fuzzyResult.ranges {
+      let lowerOffset = range.lowerBound
+      let upperOffset = range.upperBound + 1
+      guard lowerOffset >= currentOffset else { continue }
+      guard let lower = searchString.index(currentIndex, offsetBy: lowerOffset - currentOffset, limitedBy: searchString.endIndex),
+            lower < searchString.endIndex else { break }
+      let upper = searchString.index(lower, offsetBy: upperOffset - lowerOffset, limitedBy: searchString.endIndex) ?? searchString.endIndex
+      converted.append(lower..<upper)
+      currentIndex = upper
+      currentOffset = upperOffset
+    }
+    return SearchResult(
+      score: fuzzyResult.score,
+      object: item,
+      ranges: converted
+    )
   }
 
   private func simpleSearch(
@@ -105,19 +120,18 @@ class Search {
     within: [Searchable],
     options: NSString.CompareOptions
   ) -> [SearchResult] {
-    return within.compactMap { simpleSearch(for: string, in: $0.title, of: $0, options: options) }
-  }
-
-  private func simpleSearch(
-    for string: String,
-    in searchString: String,
-    of item: Searchable,
-    options: NSString.CompareOptions
-  ) -> SearchResult? {
-    if let range = searchString.range(of: string, options: options, range: nil, locale: nil) {
+    if options == .regularExpression {
+      guard let regex = try? NSRegularExpression(pattern: string) else { return [] }
+      return within.compactMap { item in
+        let title = item.title
+        guard let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let range = Range(match.range, in: title) else { return nil }
+        return SearchResult(object: item, ranges: [range])
+      }
+    }
+    return within.compactMap { item in
+      guard let range = item.title.range(of: string, options: options) else { return nil }
       return SearchResult(object: item, ranges: [range])
-    } else {
-      return nil
     }
   }
 
@@ -132,11 +146,6 @@ class Search {
       return results
     }
 
-    results = fuzzySearch(string: string, within: within)
-    guard results.isEmpty else {
-      return results
-    }
-
-    return []
+    return fuzzySearch(string: string, within: within)
   }
 }

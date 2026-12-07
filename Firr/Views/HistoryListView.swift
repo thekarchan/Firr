@@ -14,9 +14,6 @@ struct HistoryListView: View {
   private var unpinnedItems: [HistoryItemDecorator] {
     appState.history.unpinnedItems
   }
-  private var showPinsSeparator: Bool {
-    pinsVisible && !unpinnedItems.isEmpty
-  }
 
   private var pinsVisible: Bool {
     return !pinnedItems.isEmpty

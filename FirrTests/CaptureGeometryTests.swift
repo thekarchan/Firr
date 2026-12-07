@@ -40,6 +40,72 @@ nonisolated struct CaptureGeometryTests {
     #expect(CapturePlan(region: CGRect(x: 500, y: 500, width: 50, height: 50), displays: displays) == nil)
     #expect(CapturePlan(region: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 50), displays: displays) == nil)
   }
+
+  @Test(arguments: [1.0, 1.5, 2.0, 3.0] as [CGFloat], [0, 0.25, 0.5, 0.75] as [CGFloat])
+  func sharedDisplayBoundaryHasNoSeam(scale: CGFloat, offset: CGFloat) throws {
+    let left = CaptureDisplay(id: 1, frame: CGRect(x: -100, y: -80, width: 100, height: 180), scale: 1)
+    let right = CaptureDisplay(id: 2, frame: CGRect(x: 0, y: -80, width: 100, height: 180), scale: scale)
+    let region = CGRect(x: -20 + offset, y: -12.5, width: 50.25, height: 20.75)
+    let plan = try #require(CapturePlan(region: region, displays: [left, right]))
+    try #require(plan.tiles.count == 2)
+    let output = CGRect(x: 0, y: 0, width: plan.width, height: plan.height)
+    #expect(plan.tiles[0].destination.maxX == plan.tiles[1].destination.minX)
+    for (tile, display) in zip(plan.tiles, [left, right]) {
+      #expect(output.contains(tile.destination))
+      #expect(CGRect(origin: .zero, size: display.frame.size).contains(tile.source))
+      #expect(!tile.destination.isEmpty && !tile.source.isEmpty)
+    }
+  }
+
+  @Test(arguments: [0.125, 0.25, 0.375] as [CGFloat])
+  func rejectsOverlapThatProducesNoOutputPixels(_ overlap: CGFloat) {
+    let display = CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 1)
+    let region = CGRect(x: 100 - overlap, y: 0, width: 10, height: 10)
+    #expect(CapturePlan(region: region, displays: [display]) == nil)
+  }
+
+  @Test func rejectsNonFiniteRegionOverflowAndInfiniteDisplayFrames() {
+    let normal = CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 2)
+    let infiniteDisplay = CaptureDisplay(id: 2, frame: CGRect(x: 0, y: 0, width: 100, height: CGFloat.infinity), scale: 1)
+    let nanDisplay = CaptureDisplay(id: 3, frame: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 100), scale: 1)
+    #expect(CapturePlan(region: CGRect(x: 1e308, y: 0, width: 10, height: 10), displays: [normal]) == nil)
+    #expect(CapturePlan(region: CGRect(x: 10, y: 10, width: 50, height: 50), displays: [infiniteDisplay, nanDisplay]) == nil)
+  }
+
+  @Test func capturePlanInvariantsHoldAcrossSeededMultiDisplayLayouts() throws {
+    var seed: UInt64 = 0xCA97_004E
+    func nextDouble() -> CGFloat {
+      seed = seed &* 6364136223846793005 &+ 1442695040888963407
+      return CGFloat((seed >> 11) & 0xFFFF) / 65536.0
+    }
+    let scales: [CGFloat] = [1.0, 1.5, 2.0, 3.0]
+    for i in 0..<250 {
+      let s1 = scales[i % scales.count]
+      let s2 = scales[(i / 4) % scales.count]
+      let d1 = CaptureDisplay(id: 1, frame: CGRect(x: -400, y: -200, width: 400, height: 600), scale: s1)
+      let d2 = CaptureDisplay(id: 2, frame: CGRect(x: 0, y: -100, width: 500, height: 500), scale: s2)
+      let displays = [d1, d2]
+      let rx = -500 + nextDouble() * 1000
+      let ry = -250 + nextDouble() * 600
+      let rw = (nextDouble() * 400 + 2) * (i % 7 == 0 ? -1 : 1)
+      let rh = (nextDouble() * 300 + 2) * (i % 11 == 0 ? -1 : 1)
+      let region = CGRect(x: rx, y: ry, width: rw, height: rh)
+      guard let plan = CapturePlan(region: region, displays: displays) else { continue }
+      #expect(plan.width > 0 && plan.height > 0)
+      #expect(!plan.tiles.isEmpty)
+      let outputRect = CGRect(x: 0, y: 0, width: plan.width, height: plan.height)
+      let displayByID = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0) })
+      for tile in plan.tiles {
+        let display = try #require(displayByID[tile.displayID])
+        let sourceFinite = tile.source.minX.isFinite && tile.source.minY.isFinite && tile.source.width.isFinite && tile.source.height.isFinite
+        let destFinite = tile.destination.minX.isFinite && tile.destination.minY.isFinite && tile.destination.width.isFinite && tile.destination.height.isFinite
+        #expect(sourceFinite && destFinite)
+        #expect(!tile.source.isEmpty && !tile.destination.isEmpty)
+        #expect(outputRect.contains(tile.destination))
+        #expect(CGRect(origin: .zero, size: display.frame.size).insetBy(dx: -1e-9, dy: -1e-9).contains(tile.source))
+      }
+    }
+  }
   @Test @MainActor func preservesDistinctQueuedEventCoordinates() throws {
     let window = NSWindow(contentRect: CGRect(x: 100, y: 200, width: 300, height: 300),
                           styleMask: .borderless, backing: .buffered, defer: false)

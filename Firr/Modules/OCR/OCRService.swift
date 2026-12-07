@@ -5,13 +5,19 @@ import CoreText
 import os
 
 nonisolated enum OCRIndex {
+  private static let posixLocale = Locale(identifier: "en_US_POSIX")
   static func normalize(_ text: String) -> String {
-    text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: posixLocale)
       .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
   }
+  static func queryWords(_ query: String) -> [Substring] {
+    normalize(query).split(separator: " ")
+  }
+  static func matches(words: [Substring], index: String) -> Bool {
+    !words.isEmpty && words.allSatisfy { index.contains($0) }
+  }
   static func matches(_ query: String, index: String) -> Bool {
-    let words = normalize(query).split(separator: " ")
-    return !words.isEmpty && words.allSatisfy { index.contains($0) }
+    matches(words: queryWords(query), index: index)
   }
 }
 

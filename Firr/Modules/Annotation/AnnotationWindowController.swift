@@ -424,10 +424,6 @@ import UniformTypeIdentifiers
     )
   }
 
-  static func initialWindowFrame(for session: AnnotationSession) -> CGRect {
-    initialWindowPlacement(for: session).frame
-  }
-
   convenience init(image: CGImage, onClose: @escaping () -> Void) {
     self.init(session: AnnotationSession(image: image), onClose: onClose)
   }

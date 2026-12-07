@@ -30,18 +30,20 @@ nonisolated struct CapturePlan: Sendable {
 
   init?(region: CGRect, displays: [CaptureDisplay]) {
     let region = region.standardized
-    guard [region.minX, region.minY, region.width, region.height].allSatisfy({ $0.isFinite }),
+    guard [region.minX, region.minY, region.maxX, region.maxY, region.width, region.height].allSatisfy({ $0.isFinite }),
           region.width >= 1, region.height >= 1 else { return nil }
     let intersected = displays.filter {
-      let part = $0.frame.intersection(region)
-      return $0.scale.isFinite && $0.scale > 0 && !part.isNull && part.width > 0 && part.height > 0
+      let frame = $0.frame.standardized
+      guard [frame.minX, frame.minY, frame.maxX, frame.maxY, frame.width, frame.height].allSatisfy({ $0.isFinite }),
+            $0.scale.isFinite, $0.scale > 0 else { return false }
+      let part = frame.intersection(region)
+      return !part.isNull && part.width > 0 && part.height > 0
     }
     guard let scale = intersected.map(\.scale).max() else { return nil }
     // No policy size limit: reject only unrepresentable output dimensions.
     let w = ceil(region.width * scale), h = ceil(region.height * scale)
     guard w > 0, h > 0, w < CGFloat(Int.max / 4), h < CGFloat(Int.max / 4), w * h < CGFloat(Int.max / 4) else { return nil }
-    self.region = region; self.displays = displays; self.scale = scale; width = Int(w); height = Int(h)
-    tiles = intersected.compactMap { display -> Tile? in
+    let tiles = intersected.compactMap { display -> Tile? in
       let part = display.frame.intersection(region)
       let left = ((part.minX - region.minX) * scale).rounded()
       let right = ((part.maxX - region.minX) * scale).rounded()
@@ -53,5 +55,8 @@ nonisolated struct CapturePlan: Sendable {
                                  width: part.width, height: part.height),
                   destination: CGRect(x: left, y: bottom, width: right - left, height: top - bottom))
     }
+    guard !tiles.isEmpty else { return nil }
+    self.region = region; self.displays = displays; self.scale = scale; width = Int(w); height = Int(h)
+    self.tiles = tiles
   }
 }

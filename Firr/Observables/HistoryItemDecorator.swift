@@ -4,7 +4,7 @@ import Observation
 import os
 
 @Observable
-class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
+class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
   private static let previewMaxParagraphSize = 10_000
   private static let applicationNameCache = OSAllocatedUnfairLock(initialState: [String: String?]())
 
@@ -78,13 +78,6 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   var isPinned: Bool { item.pin != nil }
   var isUnpinned: Bool { item.pin == nil }
-
-  func hash(into hasher: inout Hasher) {
-    // We need to hash title and attributedTitle, so SwiftUI knows it needs to update the view if they chage
-    hasher.combine(id)
-    hasher.combine(title)
-    hasher.combine(attributedTitle)
-  }
 
   private(set) var item: HistoryItem
 
@@ -317,10 +310,6 @@ final class PreviewImageCache {
 
   func setImage(_ image: NSImage, for id: UUID, cost: Int = 0) {
     cache.setObject(image, forKey: id as NSUUID, cost: cost)
-  }
-
-  func removeImage(for id: UUID) {
-    cache.removeObject(forKey: id as NSUUID)
   }
 
   func clear() {

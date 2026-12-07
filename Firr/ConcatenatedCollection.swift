@@ -42,4 +42,8 @@ nonisolated struct ConcatenatedCollection<Element>: RandomAccessCollection {
   }
 }
 
-extension ConcatenatedCollection: Equatable where Element: Equatable {}
+extension ConcatenatedCollection: Equatable where Element: Equatable {
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.count == rhs.count && lhs.elementsEqual(rhs)
+  }
+}

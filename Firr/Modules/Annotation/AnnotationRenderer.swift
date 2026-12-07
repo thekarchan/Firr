@@ -24,14 +24,13 @@ import UniformTypeIdentifiers
   private var cachedSource: CGImage?
   private var patches: [UUID: (mark: AnnotationMark, image: CGImage)] = [:]
   private var repairWorks: [ImageRepairEngine.Key: ImageRepairEngine.Work] = [:]
-  private var repairInputs: [ImageRepairEngine.Key: ImageRepairEngine.Request] = [:]
   private var repairRevision: Int?
   private var repairGeneration = 0
 
   func cancelRepairPreparation() {
     repairGeneration += 1
     repairWorks.values.forEach { $0.cancel() }
-    repairWorks.removeAll(); repairInputs.removeAll(); repairRevision = nil
+    repairWorks.removeAll(); repairRevision = nil
   }
 
   /// Queue missing repairs without blocking drawing. Exports wait for the same
@@ -41,7 +40,7 @@ import UniformTypeIdentifiers
     if repairRevision != revision {
       repairGeneration += 1
       for (key, work) in repairWorks where !work.isFinished {
-        work.cancel(); repairWorks.removeValue(forKey: key); repairInputs.removeValue(forKey: key)
+        work.cancel(); repairWorks.removeValue(forKey: key)
       }
       repairRevision = revision
     }
@@ -51,7 +50,6 @@ import UniformTypeIdentifiers
       let key = ImageRepairEngine.Key(request)
       active.insert(key)
       if repairWorks[key] != nil { return }
-      repairInputs[key] = request
       repairWorks[key] = ImageRepairEngine.schedule(request) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self, self.repairGeneration == generation, self.repairWorks[key] != nil else { return }
@@ -69,7 +67,7 @@ import UniformTypeIdentifiers
       return mark
     }
     for (key, work) in repairWorks where !active.contains(key) {
-      work.cancel(); repairWorks.removeValue(forKey: key); repairInputs.removeValue(forKey: key)
+      work.cancel(); repairWorks.removeValue(forKey: key)
     }
     return preview
   }
@@ -78,7 +76,7 @@ import UniformTypeIdentifiers
     let key = ImageRepairEngine.Key(request)
     if let work = repairWorks[key] { return try work.value() }
     let work = ImageRepairEngine.schedule(request)
-    repairInputs[key] = request; repairWorks[key] = work
+    repairWorks[key] = work
     return try work.value()
   }
 
@@ -852,9 +850,6 @@ import UniformTypeIdentifiers
     return result
   }
 
-  static func makeErasePatch(for region: CGRect, in image: CGImage, intensity: CGFloat) -> CGImage? {
-    try? ImageRepairEngine.patch(.init(image: image, region: region, intensity: intensity))
-  }
   static func validateSize(_ size: CGSize) throws {
     guard size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1,
       size.width <= 32768, size.height <= 32768, size.width * size.height <= 100_000_000 else { throw Failure.imageTooLarge }

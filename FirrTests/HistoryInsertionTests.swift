@@ -4,14 +4,19 @@ import Testing
 
 extension NativeApplicationTests {
   @MainActor struct HistoryInsertionTests {
-    @Test(arguments: Sorter.By.allCases)
-    func insertsAtBothEndsAndBetweenItemsWhilePreservingEqualKeyOrder(_ sortBy: Sorter.By) throws {
+    // 5e1edea5: binary insertion must agree with a stable sort after every arrival.
+    @Test(arguments: Sorter.By.allCases, [1, 3, 5, 7])
+    func incrementalInsertionMatchesStableOrdering(_ sortBy: Sorter.By, stride: Int) throws {
       try withHistory(sortBy: sortBy) { history in
+        let ranks = (0..<11).map { ($0 * stride % 11) % 4 }
         var added: [HistoryItemDecorator] = []
-        for (index, rank) in [30, 10, 20, 40, 5, 20].enumerated() {
+        for (index, rank) in ranks.enumerated() {
           added.append(try add("insertion-\(index)", rank: rank, to: history))
+          let expected = added.indices.sorted {
+            ranks[$0] == ranks[$1] ? $0 < $1 : ranks[$0] > ranks[$1]
+          }.map { added[$0] }
+          #expect(history.items.toArray() == expected)
         }
-        #expect(history.items.toArray() == [added[3], added[0], added[2], added[5], added[1], added[4]])
       }
     }
 

@@ -6,13 +6,6 @@ class Notifier {
   private static var center: UNUserNotificationCenter { UNUserNotificationCenter.current() }
   private static let logger = Logger(subsystem: "com.thekarchan.Firr", category: "Notifications")
 
-  static func authorize() {
-    #if DEBUG
-    guard !AppEnvironment.current.isRunningUnitTests else { return }
-    #endif
-    Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
-  }
-
   static func notify(body: String?, sound: NSSound?) {
     #if DEBUG
     guard !AppEnvironment.current.isRunningUnitTests else { return }

@@ -101,6 +101,29 @@ import Testing
     #expect(ScreenCaptureService.compose(plan: plan, from: [1: source]) == nil)
   }
 
+  @Test(arguments: [0.25, 0.375] as [CGFloat])
+  func composeSamplesSubpixelOverlapFromLowerScaleDisplay(_ overlap: CGFloat) throws {
+    func image(size: Int, color: CGColor) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(color)
+      context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+      return try #require(context.makeImage())
+    }
+    let displays = [CaptureDisplay(id: 1, frame: CGRect(x: -100, y: 0, width: 100, height: 100), scale: 1),
+                    CaptureDisplay(id: 2, frame: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 2)]
+    let plan = try #require(CapturePlan(region: CGRect(x: -overlap, y: 20, width: 10, height: 5), displays: displays))
+    let frozen = [1: try image(size: 100, color: NSColor.red.cgColor),
+                  2: try image(size: 200, color: NSColor.blue.cgColor)] as [UInt32: CGImage]
+    let output = try #require(ScreenCaptureService.compose(plan: plan, from: frozen))
+    let bitmap = NSBitmapImageRep(cgImage: output)
+    let left = try #require(bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+    let right = try #require(bitmap.colorAt(x: 1, y: 0)?.usingColorSpace(.sRGB))
+    #expect(left.redComponent > 0.9 && left.alphaComponent == 1)
+    #expect(right.blueComponent > 0.9 && right.alphaComponent == 1)
+  }
+
   @Test func frozenFramesPreserveNativePixelsAndDisplayColorSpace() async throws {
     let displays = ScreenCaptureService.displays
     try #require(!displays.isEmpty)

@@ -128,12 +128,9 @@ import ScreenCaptureKit
             let display = plan.displays.first(where: { $0.id == tile.displayID }) else { return nil }
       let scaleX = CGFloat(displayImage.width) / max(1, display.frame.width)
       let scaleY = CGFloat(displayImage.height) / max(1, display.frame.height)
-      let pixelSource = CGRect(
-        x: (tile.source.origin.x * scaleX).rounded(),
-        y: (tile.source.origin.y * scaleY).rounded(),
-        width: (tile.source.width * scaleX).rounded(),
-        height: (tile.source.height * scaleY).rounded()
-      )
+      // A mixed-scale output tile can be narrower than one source pixel.
+      let pixelSource = CGRect(x: tile.source.minX * scaleX, y: tile.source.minY * scaleY,
+                               width: tile.source.width * scaleX, height: tile.source.height * scaleY).integral
       guard let cropped = displayImage.cropping(to: pixelSource) else { return nil }
       context.draw(cropped, in: tile.destination)
     }

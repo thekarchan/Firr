@@ -20,15 +20,16 @@ extension Collection where Element: Equatable {
       return nil
     }
 
-    var prevIndex = index(currentIndex, offsetBy: -1)
-    while prevIndex >= startIndex {
-      let item = self[prevIndex]
+    var lastMatch: Element?
+    var cursor = startIndex
+    while cursor < currentIndex {
+      let item = self[cursor]
       if predicate(item) {
-        return item
+        lastMatch = item
       }
-      prevIndex = index(prevIndex, offsetBy: -1)
+      cursor = index(after: cursor)
     }
-    return nil
+    return lastMatch
   }
 
   func between(from fromElement: Element, to toElement: Element, inOrder: Bool = false) -> [Element]? {

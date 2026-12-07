@@ -53,6 +53,58 @@ class SorterTests: XCTestCase {
     XCTAssertEqual(sorter.sort([item1, item2, item3], by: .lastCopiedAt), [item2, item1, item3])
   }
 
+  // Invariant: sort is always a true permutation (never drops duplicate pins or duplicates items from duplicate pinOrder),
+  // partitions pinned/unpinned contiguously, orders unpinned monotonically, and is idempotent.
+  func testSortPermutationPartitionAndIdempotenceProperties() {
+    var seed: UInt64 = 0x5047_E471
+    func nextInt(_ upper: Int) -> Int {
+      seed = seed &* 6364136223846793005 &+ 1442695040888963407
+      return Int((seed >> 33) % UInt64(upper))
+    }
+
+    let pool: [String?] = [nil, nil, nil, "a", "b", "c", "a"]
+    for trial in 0..<40 {
+      let count = 1 + nextInt(12)
+      let items = (0..<count).map { i -> HistoryItem in
+        let item = historyItem(
+          value: "v\(trial)-\(i)",
+          firstCopiedAt: -1000 + nextInt(500),
+          lastCopiedAt: -1000 + nextInt(500),
+          numberOfCopies: 1 + nextInt(10)
+        )
+        item.pin = pool[nextInt(pool.count)]
+        return item
+      }
+      // Deliberately include duplicate pin entries in pinOrder.
+      Preferences[.pinOrder] = PinOrder(pins: ["b", "a", "b", "z"])
+      for pinTo in [PinsPosition.top, .bottom] {
+        Preferences[.pinTo] = pinTo
+        for mode in Sorter.By.allCases {
+          let sorted = sorter.sort(items, by: mode)
+          // 1. Exact permutation (no drops, no duplicates)
+          XCTAssertEqual(sorted.count, items.count)
+          XCTAssertEqual(Set(sorted.map(ObjectIdentifier.init)), Set(items.map(ObjectIdentifier.init)))
+          // 2. Contiguous pin partition
+          let pinnedCount = items.filter { $0.pin != nil }.count
+          if pinTo == .top {
+            XCTAssertTrue(sorted.prefix(pinnedCount).allSatisfy { $0.pin != nil })
+            XCTAssertTrue(sorted.dropFirst(pinnedCount).allSatisfy { $0.pin == nil })
+          } else {
+            XCTAssertTrue(sorted.suffix(pinnedCount).allSatisfy { $0.pin != nil })
+            XCTAssertTrue(sorted.dropLast(pinnedCount).allSatisfy { $0.pin == nil })
+          }
+          // 3. Monotonic unpinned order
+          let unpinned = sorted.filter { $0.pin == nil }
+          for (a, b) in zip(unpinned, unpinned.dropFirst()) {
+            XCTAssertFalse(sorter.precedes(b, a, by: mode))
+          }
+          // 4. Idempotence
+          XCTAssertEqual(sorter.sort(sorted, by: mode), sorted)
+        }
+      }
+    }
+  }
+
   private func historyItem(
     value: String,
     firstCopiedAt: Int,

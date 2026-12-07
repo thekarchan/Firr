@@ -30,18 +30,24 @@ class Sorter {
     let pinnedItems = items.filter { $0.pin != nil }
     let pinOrder = Preferences[.pinOrder].pins
 
-    var pinnedByPin: [String: HistoryItem] = [:]
+    var pinnedByPin: [String: [HistoryItem]] = [:]
     for item in pinnedItems {
       if let pin = item.pin {
-        pinnedByPin[pin] = item
+        pinnedByPin[pin, default: []].append(item)
       }
     }
 
-    var orderedPinned: [HistoryItem] = pinOrder.compactMap { pinnedByPin[$0] }
-    let orderedPinSet = Set(pinOrder)
+    var seenPins: Set<String> = []
+    var orderedPinned: [HistoryItem] = []
+    orderedPinned.reserveCapacity(pinnedItems.count)
+    for pin in pinOrder where seenPins.insert(pin).inserted {
+      if let matching = pinnedByPin[pin] {
+        orderedPinned.append(contentsOf: matching)
+      }
+    }
     orderedPinned += pinnedItems.filter {
       guard let pin = $0.pin else { return false }
-      return !orderedPinSet.contains(pin)
+      return !seenPins.contains(pin)
     }
 
     switch Preferences[.pinTo] {

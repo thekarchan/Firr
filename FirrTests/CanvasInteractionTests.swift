@@ -3551,6 +3551,37 @@ extension NativeApplicationTests {
     #expect(abs((widened.points[1].x - beforeWiden.points[1].x) - widenDeltaX) < 0.01)
   }
 
+  // 859842cb: changing text preserves the tail tip's normal distance to its anchored edge.
+  @Test(arguments: [TextBubbleTailAnchor.Edge.top, .right, .bottom, .left], [60.0, 100.0, 160.0] as [CGFloat])
+  func textEditsPreserveTailOffsetOnEveryEdge(edge: TextBubbleTailAnchor.Edge, width: CGFloat) throws {
+    let session = AnnotationSession(image: try image(width: 600, height: 400))
+    var mark = session.makeTextBubble(text: "Original", at: CGPoint(x: 160, y: 160), wrapWidth: width)
+    let rect = mark.textBubbleRect
+    let horizontal = edge == .left || edge == .right
+    func edgePosition(in rect: CGRect) -> CGFloat {
+      switch edge {
+      case .top: rect.minY
+      case .right: rect.maxX
+      case .bottom: rect.maxY
+      case .left: rect.minX
+      }
+    }
+    let normalOffset: CGFloat = edge == .top || edge == .left ? -32 : 32
+    let tip = edgePosition(in: rect) + normalOffset
+    mark.points[1] = horizontal ? CGPoint(x: tip, y: rect.midY) : CGPoint(x: rect.midX, y: tip)
+    mark.textBubbleTailAnchor = TextBubbleTailAnchor(edge: edge, fraction: 0.5)
+    session.add(mark)
+    for text in ["一", "One\nTwo\n", "One long line that may wrap across several lines", "Original"] {
+      session.editText(id: mark.id, text: text)
+      let edited = try #require(session.marks.first)
+      let point = edited.points[1]
+      #expect(edited.text == text)
+      #expect(edited.textBubbleTailAnchor == mark.textBubbleTailAnchor)
+      #expect(abs((horizontal ? point.x : point.y) - edgePosition(in: edited.textBubbleRect) - normalOffset) < 0.01)
+      #expect((horizontal ? point.y : point.x) == (horizontal ? mark.points[1].y : mark.points[1].x))
+    }
+  }
+
   @Test func solidRedactionAndMultipleObjectsDoNotOpenAnEffectEditor() throws {
     let session = AnnotationSession(image: try image(width: 400, height: 300))
     var solid = AnnotationMark(tool: .pixelate, points: [CGPoint(x: 40, y: 40), CGPoint(x: 140, y: 120)])
