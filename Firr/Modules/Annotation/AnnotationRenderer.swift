@@ -593,7 +593,7 @@ import UniformTypeIdentifiers
       guard mark.points.count == 2 else { return }
       let end = mark.points[1]
       let angle = atan2(end.y - start.y, end.x - start.x)
-      let tick = max(6, mark.width * 1.5)
+      let tick = mark.measurementTickLength
       context.move(to: start); context.addLine(to: end)
       for point in [start, end] {
         context.move(to: CGPoint(x: point.x - sin(angle) * tick, y: point.y + cos(angle) * tick))
@@ -604,10 +604,11 @@ import UniformTypeIdentifiers
       context.saveGState()
       context.concatenate(mark.measurementLabelTransform)
       let label = mark.measurementLocalLabelRect
+      let cornerRadius = mark.measurementLabelCornerRadius
       context.setFillColor(mark.color.cgColor)
-      context.addPath(CGPath(roundedRect: label, cornerWidth: 6, cornerHeight: 6, transform: nil))
+      context.addPath(CGPath(roundedRect: label, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
       context.fillPath()
-      drawText(mark.measurementText, at: CGPoint(x: label.minX + 5, y: label.minY + 3),
+      drawText(mark.measurementText, at: CGPoint(x: label.minX + mark.measurementLabelPaddingX, y: label.minY + mark.measurementLabelPaddingY),
                font: mark.measurementFont, color: .white, context: context)
       context.restoreGState()
     case .rectangle, .circle:
@@ -641,7 +642,7 @@ import UniformTypeIdentifiers
     case .line, .highlighter, .freeDraw:
       if mark.tool == .highlighter {
         context.setAlpha(0.3)
-        context.setLineWidth(max(12, mark.width * 4))
+        context.setLineWidth(max(4, mark.width * 4))
       }
       context.addPath(mark.strokePath)
       context.strokePath()

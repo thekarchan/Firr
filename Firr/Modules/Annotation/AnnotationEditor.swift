@@ -733,17 +733,21 @@ struct AnnotationEditorView: View {
     case .width, .stepSize:
       let target = profile.targetTool
       let strokeWidth = session.strokeWidth(for: target)
-      let size = control == .stepSize ? max(14, strokeWidth * 3) * 2 : strokeWidth
-      let minStrokeWidth: CGFloat = control == .width && target.isShape ? 0 : 1
+      let size = control == .stepSize ? max(7, strokeWidth * 3) * 2 : strokeWidth
+      let baseRange = session.strokeWidthRange(for: target)
+      let lowerBound: CGFloat = control == .width && target.isShape ? 0 : 1
+      let sliderRange = min(lowerBound, strokeWidth)...max(baseRange.upperBound, strokeWidth)
       let description = (tool == .select && session.hasMixedWidths)
         ? NSLocalizedString("Multiple", comment: "")
         : (control == .width && target.isShape && size == 0 ? NSLocalizedString("No border", comment: "") : "\(Int(size)) px")
       inlineSlider(.init(get: { session.strokeWidth(for: target) }, set: { prepareToolPropertyEdit(for: tool); session.setStrokeWidth($0, for: target) }),
-        range: minStrokeWidth...40, label: "Stroke width",
+        range: sliderRange, label: "Stroke width",
         value: description, control: control)
     case .fontSize:
+      let baseRange = session.fontSizeRange
+      let sliderRange = min(baseRange.lowerBound, session.fontSize)...max(baseRange.upperBound, session.fontSize)
       inlineSlider(.init(get: { session.fontSize }, set: { prepareToolPropertyEdit(for: tool); session.setFontSize($0) }),
-        range: 8...144, label: "Font size",
+        range: sliderRange, label: "Font size",
         value: session.hasMixedFontSizes ? NSLocalizedString("Multiple", comment: "") : "\(Int(session.fontSize)) pt",
         control: control, symbol: "textformat.size")
     case .effectIntensity:
@@ -973,7 +977,7 @@ struct AnnotationEditorView: View {
       if isFill { session.setShapeFill(color, for: tool) }
       else {
         if target.isShape && session.strokeWidth(for: target) == 0 {
-          session.setStrokeWidth(3, for: target)
+          session.setStrokeWidth(session.defaultStrokeWidth(for: target), for: target)
         }
         session.setColor(color, for: target)
       }
@@ -1057,7 +1061,7 @@ struct AnnotationEditorView: View {
           session.setShapeFill(picked, for: scopeTool)
         } else {
           if targetTool.isShape && session.strokeWidth(for: targetTool) == 0 {
-            session.setStrokeWidth(3, for: targetTool)
+            session.setStrokeWidth(session.defaultStrokeWidth(for: targetTool), for: targetTool)
           }
           session.setColor(picked, for: targetTool)
         }
@@ -1121,6 +1125,8 @@ struct AnnotationEditorView: View {
 
   @ViewBuilder
   private func toolTextSection(for tool: AnnotationTool) -> some View {
+    let baseRange = session.fontSizeRange
+    let sliderRange = min(baseRange.lowerBound, session.fontSize)...max(baseRange.upperBound, session.fontSize)
     VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(NSLocalizedString("Font size", comment: "")).font(.subheadline).foregroundStyle(.secondary)
@@ -1130,7 +1136,7 @@ struct AnnotationEditorView: View {
           .foregroundStyle(.secondary)
       }
       HStack(spacing: 4) {
-        ForEach([14, 18, 24, 32, 48], id: \.self) { size in
+        ForEach(session.scaleMetrics.fontSizePresets, id: \.self) { size in
           Button {
             prepareToolPropertyEdit(for: tool); session.setFontSize(CGFloat(size))
           } label: {
@@ -1141,7 +1147,7 @@ struct AnnotationEditorView: View {
           .buttonStyle(AnnotationControlStyle(isSelected: !session.hasMixedFontSizes && session.fontSize == CGFloat(size)))
         }
       }
-      Slider(value: Binding(get: { session.fontSize }, set: { prepareToolPropertyEdit(for: tool); session.setFontSize($0) }), in: 8...144, step: 1)
+      Slider(value: Binding(get: { session.fontSize }, set: { prepareToolPropertyEdit(for: tool); session.setFontSize($0) }), in: sliderRange, step: 1)
         .frame(maxWidth: .infinity)
       Text(NSLocalizedString("⌘Return: new line · Return / Esc: submit", comment: "")).font(.caption2).foregroundStyle(.secondary)
     }
@@ -1152,34 +1158,37 @@ struct AnnotationEditorView: View {
     let target = (tool == .select ? session.selectedMarks.first?.tool : nil) ?? tool
     let currentWidth = session.strokeWidth(for: target)
     let isMixed = tool == .select && session.hasMixedWidths
+    let baseRange = session.strokeWidthRange(for: target)
+    let sliderRange = min(baseRange.lowerBound, currentWidth)...max(baseRange.upperBound, currentWidth)
     VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(NSLocalizedString("Stroke width", comment: "")).font(.subheadline).foregroundStyle(.secondary)
         Spacer()
-        let radius = max(14, currentWidth * 3)
+        let radius = max(7, currentWidth * 3)
         Text(isMixed ? NSLocalizedString("Multiple", comment: "") : "\(Int(radius * 2)) px")
           .font(.system(size: 11, weight: .semibold, design: .monospaced))
           .foregroundStyle(.secondary)
       }
       HStack(spacing: 8) {
-        ForEach([(4, "28"), (6, "36"), (8, "48"), (12, "72")], id: \.0) { item in
+        ForEach(session.scaleMetrics.stepWidthPresets, id: \.pixelWidth) { item in
+          let diameter = Int(max(7, CGFloat(item.pixelWidth) * 3) * 2)
           Button {
-            prepareToolPropertyEdit(for: tool); session.setStrokeWidth(CGFloat(item.0), for: target)
+            prepareToolPropertyEdit(for: tool); session.setStrokeWidth(CGFloat(item.pixelWidth), for: target)
           } label: {
             VStack(spacing: 2) {
               Circle()
                 .fill(.primary)
-                .frame(width: min(18, CGFloat(item.0 * 2)), height: min(18, CGFloat(item.0 * 2)))
+                .frame(width: item.previewDiameter, height: item.previewDiameter)
                 .frame(width: 22, height: 22)
-              Text(item.1)
+              Text("\(diameter)")
                 .font(.system(size: 9))
             }
             .frame(maxWidth: .infinity, minHeight: 48)
           }
-          .buttonStyle(AnnotationControlStyle(isSelected: !isMixed && currentWidth == CGFloat(item.0)))
+          .buttonStyle(AnnotationControlStyle(isSelected: !isMixed && currentWidth == CGFloat(item.pixelWidth)))
         }
       }
-      Slider(value: Binding(get: { session.strokeWidth(for: target) }, set: { prepareToolPropertyEdit(for: tool); session.setStrokeWidth($0, for: target) }), in: 1...40, step: 1)
+      Slider(value: Binding(get: { session.strokeWidth(for: target) }, set: { prepareToolPropertyEdit(for: tool); session.setStrokeWidth($0, for: target) }), in: sliderRange, step: 1)
         .frame(maxWidth: .infinity)
     }
   }
@@ -1190,7 +1199,9 @@ struct AnnotationEditorView: View {
     let currentWidth = session.strokeWidth(for: target)
     let currentColor = session.color(for: target)
     let isMixed = tool == .select && session.hasMixedWidths
-    let minWidth: CGFloat = target.isShape ? 0 : 1
+    let baseRange = session.strokeWidthRange(for: target)
+    let sliderRange = min(baseRange.lowerBound, currentWidth)...max(baseRange.upperBound, currentWidth)
+    let previewHeight = min(32, max(1, currentWidth / session.scaleMetrics.scale))
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text(NSLocalizedString("Stroke width", comment: "")).font(.subheadline).foregroundStyle(.secondary)
@@ -1202,7 +1213,7 @@ struct AnnotationEditorView: View {
             .frame(height: 40)
         } else {
           Capsule().fill(Color(nsColor: currentColor.nsColor))
-            .frame(width: 48, height: min(40, max(1, currentWidth)))
+            .frame(width: 48, height: previewHeight)
             .frame(height: 40)
             .accessibilityLabel("\(NSLocalizedString("Stroke width", comment: "")): \(Int(currentWidth)) px")
         }
@@ -1220,18 +1231,18 @@ struct AnnotationEditorView: View {
           .annotationHelp(NSLocalizedString("No border", comment: ""))
           .accessibilityLabel(Text(LocalizedStringKey("No border")))
         }
-        ForEach([3, 6, 12, 20], id: \.self) { width in
-          Button { prepareToolPropertyEdit(for: tool); session.setStrokeWidth(CGFloat(width), for: target) } label: {
+        ForEach(session.scaleMetrics.strokeWidthPresets, id: \.pixelWidth) { preset in
+          Button { prepareToolPropertyEdit(for: tool); session.setStrokeWidth(CGFloat(preset.pixelWidth), for: target) } label: {
             Capsule().fill(Color(nsColor: currentColor.nsColor))
-              .frame(width: target.isShape ? 26 : 34, height: CGFloat(width))
+              .frame(width: target.isShape ? 26 : 34, height: preset.previewHeight)
               .frame(maxWidth: .infinity, minHeight: 40)
           }
-          .buttonStyle(AnnotationControlStyle(isSelected: !isMixed && currentWidth == CGFloat(width)))
+          .buttonStyle(AnnotationControlStyle(isSelected: !isMixed && currentWidth == CGFloat(preset.pixelWidth)))
           .focusEffectDisabled()
-          .accessibilityLabel("\(NSLocalizedString("Stroke width", comment: "")): \(width) px")
+          .accessibilityLabel("\(NSLocalizedString("Stroke width", comment: "")): \(preset.pixelWidth) px")
         }
       }
-      Slider(value: Binding(get: { session.strokeWidth(for: target) }, set: { prepareToolPropertyEdit(for: tool); session.setStrokeWidth($0, for: target) }), in: minWidth...40, step: 1)
+      Slider(value: Binding(get: { session.strokeWidth(for: target) }, set: { prepareToolPropertyEdit(for: tool); session.setStrokeWidth($0, for: target) }), in: sliderRange, step: 1)
         .frame(maxWidth: .infinity)
         .accessibilityLabel(Text("Stroke width"))
     }

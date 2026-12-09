@@ -3629,7 +3629,7 @@ extension NativeApplicationTests {
     let point: CGPoint
     switch location {
     case "image": point = CGPoint(x: canvas.imageRect.minX + 324 * scale, y: canvas.imageRect.minY + 244 * scale)
-    case "padding": point = CGPoint(x: canvas.imageRect.minX + 12 * scale, y: canvas.imageRect.minY + 64 * scale)
+    case "padding": point = CGPoint(x: canvas.imageRect.minX + 12 * scale, y: canvas.imageRect.minY + 260 * scale)
     default: point = CGPoint(x: 20, y: 20)
     }
     #expect(canvas.bounds.contains(point))

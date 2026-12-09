@@ -261,7 +261,7 @@ extension NativeApplicationTests {
       session.tool = tool
       host.layoutSubtreeIfNeeded()
       try await Task.sleep(for: .milliseconds(30))
-      let expectedWidth: CGFloat = tool == .ruler ? 2 : 3
+      let expectedWidth = session.defaultStrokeWidth(for: tool)
       #expect(session.document == document && session.color == .red && session.strokeWidth == expectedWidth && commands == 0)
     }
     // Equal-width profiles must be remeasured too when the tool changes.
@@ -581,7 +581,7 @@ extension NativeApplicationTests {
   }
 
   @Test func rulerUsesTwoPixelDefaultAndKeepsCompactFontIndependentOfStroke() throws {
-    let session = AnnotationSession(image: try fixture())
+    let session = AnnotationSession(image: try fixture(width: 1000, height: 1000))
     session.tool = .ruler
     #expect(session.strokeWidth == 2)
     session.setStrokeWidth(7)
@@ -1332,7 +1332,7 @@ extension NativeApplicationTests {
     #expect(size.width >= 736 && size.width <= 752 && size.height <= 560)
     menu.setFrameSize(size); menu.layoutSubtreeIfNeeded()
     #expect(commands == 0 && configuration == .default)
-    #expect(session.tool == .arrow && session.document == document && session.color == .red && session.strokeWidth == 3)
+    #expect(session.tool == .arrow && session.document == document && session.color == .red && session.strokeWidth == session.defaultStrokeWidth(for: .arrow))
     let environment = ProcessInfo.processInfo.environment
     if let folder = environment["FIRR_TEST_EVIDENCE_DIR"] ?? environment["TEST_RUNNER_FIRR_TEST_EVIDENCE_DIR"] {
       for (name, view) in [("editor", editor as NSView), ("hierarchy", menu as NSView)] {
@@ -1734,7 +1734,7 @@ extension NativeApplicationTests {
         let mark = AnnotationMark(tool: .step, points: [CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 300)],
           width: width, number: number)
         let ratio = mark.stepTailLength / mark.stepBodyRect.height
-        #expect(mark.stepTailLength >= 8 && ratio >= 0.20 && ratio <= 0.30)
+        #expect(mark.stepTailLength >= 4 && ratio >= 0.20 && ratio <= 0.30)
         #expect(mark.stepTailLength >= previous)
         previous = mark.stepTailLength
       }
@@ -2437,7 +2437,7 @@ extension NativeApplicationTests {
     field.stringValue = editor.string
     #expect(canvas.control(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
     #expect(canvas.subviews.isEmpty && session.marks.count == 1)
-    #expect(session.marks[0].text == "first\nsecond" && session.marks[0].fontSize == 30)
+    #expect(session.marks[0].text == "first\nsecond" && session.marks[0].fontSize == session.scaleMetrics.defaultFontSize())
     canvas.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
     session.commitPendingText?()
     #expect(session.marks.count == 1)
@@ -3014,7 +3014,8 @@ extension NativeApplicationTests {
 
   @Test func editorDefaultsKeepStrokeAndEffectIntensityIndependentAcrossReopen() throws {
     let session = AnnotationSession(image: try fixture())
-    #expect(session.strokeWidth == 3 && session.imageEffectIntensity == 10)
+    let defaultStroke = session.defaultStrokeWidth(for: .select)
+    #expect(session.strokeWidth == defaultStroke && session.imageEffectIntensity == 10)
     for tool in [AnnotationTool.arrow, .line, .rectangle, .circle, .freeDraw, .highlighter, .ruler, .spotlight] {
       let expectedWidth: CGFloat = tool == .ruler ? 2 : 3
       #expect(AnnotationMark(tool: tool, points: [.zero, CGPoint(x: 20, y: 20)]).width == expectedWidth)
@@ -3028,9 +3029,9 @@ extension NativeApplicationTests {
     session.tool = .select; session.select(session.marks[0].id)
     #expect(session.strokeWidth == 7 && session.imageEffectIntensity == 23)
     let reopened = try AnnotationSession(archive: session.archive())
-    #expect(reopened.strokeWidth == 3 && reopened.imageEffectIntensity == 10 && reopened.marks[0].resolvedEffectIntensity == 23)
+    #expect(reopened.strokeWidth == defaultStroke && reopened.imageEffectIntensity == 10 && reopened.marks[0].resolvedEffectIntensity == 23)
     let fresh = AnnotationSession(image: try fixture())
-    #expect(fresh.strokeWidth == 3 && fresh.imageEffectIntensity == 10)
+    #expect(fresh.strokeWidth == defaultStroke && fresh.imageEffectIntensity == 10)
   }
 
   @Test func unusedToolsDoNotInheritTheSelectToolsColorOrWidth() throws {
@@ -3040,22 +3041,22 @@ extension NativeApplicationTests {
     session.setStrokeWidth(18)
     for tool in AnnotationTool.availableTools where tool != .select {
       #expect(session.color(for: tool) == .red)
-      #expect(session.strokeWidth(for: tool) == (tool == .ruler ? 2 : 3))
+      #expect(session.strokeWidth(for: tool) == session.defaultStrokeWidth(for: tool))
     }
     session.tool = .arrow
     session.setColor(AnnotationColor(red: 0, green: 1, blue: 0))
     session.setStrokeWidth(9)
     session.tool = .rectangle
-    #expect(session.color == .red && session.strokeWidth == 3)
+    #expect(session.color == .red && session.strokeWidth == session.defaultStrokeWidth(for: .rectangle))
     session.tool = .arrow
     #expect(session.color == AnnotationColor(red: 0, green: 1, blue: 0) && session.strokeWidth == 9)
   }
 
   @Test func annotationToolsMaintainIndependentColorsAndStrokeWidths() throws {
     let session = AnnotationSession(image: try fixture())
-    #expect(session.color(for: .arrow) == .red && session.strokeWidth(for: .arrow) == 3)
-    #expect(session.color(for: .rectangle) == .red && session.strokeWidth(for: .rectangle) == 3)
-    #expect(session.color(for: .step) == .red && session.strokeWidth(for: .step) == 3)
+    #expect(session.color(for: .arrow) == .red && session.strokeWidth(for: .arrow) == session.defaultStrokeWidth(for: .arrow))
+    #expect(session.color(for: .rectangle) == .red && session.strokeWidth(for: .rectangle) == session.defaultStrokeWidth(for: .rectangle))
+    #expect(session.color(for: .step) == .red && session.strokeWidth(for: .step) == session.defaultStrokeWidth(for: .step))
 
     let blue = AnnotationColor(red: 0, green: 0, blue: 1)
     let green = AnnotationColor(red: 0, green: 1, blue: 0)
@@ -3070,14 +3071,14 @@ extension NativeApplicationTests {
 
     // Rectangle remains default
     session.tool = .rectangle
-    #expect(session.color == .red && session.strokeWidth == 3)
+    #expect(session.color == .red && session.strokeWidth == session.defaultStrokeWidth(for: .rectangle))
     session.setColor(green)
     session.setStrokeWidth(12)
     #expect(session.color == green && session.strokeWidth == 12)
 
     // Step remains default
     session.tool = .step
-    #expect(session.color == .red && session.strokeWidth == 3)
+    #expect(session.color == .red && session.strokeWidth == session.defaultStrokeWidth(for: .step))
     session.setColor(orange)
     session.setStrokeWidth(8)
     let step = session.makeStep(at: CGPoint(x: 40, y: 40))
@@ -3137,7 +3138,7 @@ extension NativeApplicationTests {
     let yellow = AnnotationColor(red: 1, green: 0.9, blue: 0.1)
 
     let first = AnnotationSession(
-      image: try fixture(),
+      image: try fixture(width: 1000, height: 1000),
       styleDefaults: AnnotationToolStyleDefaults(persistent: true)
     )
     first.tool = .arrow
@@ -3163,7 +3164,7 @@ extension NativeApplicationTests {
 
     // Reopen / new canvas picks up every tool's persisted settings independently.
     let reopened = AnnotationSession(
-      image: try fixture(),
+      image: try fixture(width: 1000, height: 1000),
       styleDefaults: AnnotationToolStyleDefaults(persistent: true)
     )
     #expect(reopened.shapeTool == .circle)
@@ -3194,7 +3195,7 @@ extension NativeApplicationTests {
     #expect(reopened.color == .red && reopened.strokeWidth == 2 && reopened.arrowStyle == .line)
 
     let nextCanvas = AnnotationSession(
-      image: try fixture(),
+      image: try fixture(width: 1000, height: 1000),
       styleDefaults: AnnotationToolStyleDefaults(persistent: true)
     )
     #expect(nextCanvas.color(for: .arrow) == blue && nextCanvas.strokeWidth(for: .arrow) == 9 && nextCanvas.arrowStyle == .tapered)
@@ -3202,7 +3203,7 @@ extension NativeApplicationTests {
     // Clearing shape fill persists removal across new sessions.
     nextCanvas.setShapeFill(nil, for: .circle)
     let afterFillClear = AnnotationSession(
-      image: try fixture(),
+      image: try fixture(width: 1000, height: 1000),
       styleDefaults: AnnotationToolStyleDefaults(persistent: true)
     )
     #expect(afterFillClear.preferredShapeFill(for: .circle) == nil)
@@ -3238,7 +3239,7 @@ extension NativeApplicationTests {
     Preferences[.annotationShapeTool] = AnnotationTool.arrow.rawValue
 
     let session = AnnotationSession(
-      image: try fixture(),
+      image: try fixture(width: 1000, height: 1000),
       styleDefaults: AnnotationToolStyleDefaults(persistent: true)
     )
     #expect(session.color(for: .arrow) == .red)
@@ -3261,7 +3262,7 @@ extension NativeApplicationTests {
       let before = session.document
       session.activateTool(next)
       #expect(session.marks.count == 1 && session.selectedRegionEffect?.id == id && session.selectedRegionEffect?.tool == next)
-      #expect(session.tool == next && session.selectionRegion == region && session.strokeWidth == 3)
+      #expect(session.tool == next && session.selectionRegion == region && session.strokeWidth == session.defaultStrokeWidth(for: next))
       let output = try renderer.render(session: session), live = try pixels(output)
       #expect(live != previous)
       #expect(live == (try pixels(AnnotationRenderer().render(image: session.image, document: session.renderingDocument, images: session.sourceImages))))
@@ -3986,6 +3987,91 @@ extension NativeApplicationTests {
     session.undoManager.undo()
     #expect(session.imageLayers.count == 2)
     #expect(session.imageLayers[0].id == originalID)
+  }
+
+  @Test func adaptiveSizingScalesAnnotationsProportionallyAcrossImageDimensions() throws {
+    let small = AnnotationSession(image: try fixture(width: 240, height: 160))
+    let standard = AnnotationSession(image: try fixture(width: 1200, height: 800))
+    let uhd = AnnotationSession(image: try fixture(width: 3840, height: 2160))
+    let scrolling = AnnotationSession(image: try fixture(width: 1200, height: 8000))
+    let banner = AnnotationSession(image: try fixture(width: 2400, height: 200))
+
+    // Stroke widths grow with image dimensions and shrink on small images.
+    #expect(small.strokeWidth(for: .arrow) < standard.strokeWidth(for: .arrow))
+    #expect(standard.strokeWidth(for: .arrow) < uhd.strokeWidth(for: .arrow))
+    #expect(small.strokeWidth(for: .rectangle) == 1)
+    #expect(standard.strokeWidth(for: .rectangle) == 3)
+    #expect(uhd.strokeWidth(for: .rectangle) >= 8)
+
+    // Font sizes and text bubble geometry scale with image dimensions.
+    #expect(small.fontSize < standard.fontSize)
+    #expect(standard.fontSize < uhd.fontSize)
+    #expect(small.fontSize <= 14)
+    #expect(standard.fontSize >= 28 && standard.fontSize <= 32)
+    #expect(uhd.fontSize >= 80)
+
+    let smallBubble = small.makeTextBubble(text: "Note", at: CGPoint(x: 40, y: 40))
+    let uhdBubble = uhd.makeTextBubble(text: "Note", at: CGPoint(x: 400, y: 400))
+    #expect(smallBubble.textBubbleRect.height < uhdBubble.textBubbleRect.height * 0.25)
+    #expect((smallBubble.textWrapWidth ?? 0) < (uhdBubble.textWrapWidth ?? 0))
+
+    // Step markers scale cleanly without being stuck at a large floor on small images.
+    let smallStep = small.makeStep(at: CGPoint(x: 80, y: 80))
+    let standardStep = standard.makeStep(at: CGPoint(x: 400, y: 300))
+    let uhdStep = uhd.makeStep(at: CGPoint(x: 1000, y: 800))
+    #expect(smallStep.stepRadius < standardStep.stepRadius)
+    #expect(standardStep.stepRadius < uhdStep.stepRadius)
+    #expect(smallStep.stepBodyRect.height < 20)
+    #expect(uhdStep.stepBodyRect.height >= 72)
+
+    // Ruler font size scales with image dimensions.
+    #expect(small.scaleMetrics.defaultMeasurementFontSize < standard.scaleMetrics.defaultMeasurementFontSize)
+    #expect(standard.scaleMetrics.defaultMeasurementFontSize < uhd.scaleMetrics.defaultMeasurementFontSize)
+
+    // Extreme aspect ratios cap the long side so scrolling captures & narrow banners stay readable.
+    #expect(scrolling.scaleMetrics.scale < uhd.scaleMetrics.scale)
+    #expect(scrolling.fontSize < uhd.fontSize)
+    #expect(banner.fontSize < standard.fontSize)
+
+    // Slider ranges and presets expand for large images and stay strictly ascending.
+    #expect(uhd.strokeWidthRange(for: .arrow).upperBound > standard.strokeWidthRange(for: .arrow).upperBound)
+    #expect(uhd.fontSizeRange.upperBound > standard.fontSizeRange.upperBound)
+    for metrics in [small.scaleMetrics, standard.scaleMetrics, uhd.scaleMetrics] {
+      let fonts = metrics.fontSizePresets
+      #expect(fonts.count == 5 && zip(fonts, fonts.dropFirst()).allSatisfy(<))
+      let strokes = metrics.strokeWidthPresets.map(\.pixelWidth)
+      #expect(strokes.count == 4 && zip(strokes, strokes.dropFirst()).allSatisfy(<))
+      let steps = metrics.stepWidthPresets.map(\.pixelWidth)
+      #expect(steps.count == 4 && zip(steps, steps.dropFirst()).allSatisfy(<))
+    }
+  }
+
+  @Test func adaptiveSizingPersistsNormalizedPreferencesProportionallyAcrossImageSizes() throws {
+    let defaults = AnnotationToolStyleDefaults(persistent: false)
+    let baseline = AnnotationSession(image: try fixture(width: 1000, height: 1000), styleDefaults: defaults)
+    baseline.setStrokeWidth(6, for: .arrow)
+    baseline.setStrokeWidth(0, for: .rectangle)
+    baseline.setFontSize(40)
+
+    let large = AnnotationSession(image: try fixture(width: 3000, height: 3000), styleDefaults: defaults)
+    #expect(large.strokeWidth(for: .arrow) == 18)
+    #expect(large.strokeWidth(for: .rectangle) == 0)
+    #expect(large.fontSize == 120)
+
+    let small = AnnotationSession(image: try fixture(width: 400, height: 400), styleDefaults: defaults)
+    #expect(small.strokeWidth(for: .arrow) == 2)
+    #expect(small.strokeWidth(for: .rectangle) == 0)
+    #expect(small.fontSize == 16)
+  }
+
+  @Test func adaptiveSizingRespondsToImageCrop() throws {
+    let session = AnnotationSession(image: try fixture(width: 3840, height: 2160))
+    let fullStroke = session.defaultStrokeWidth(for: .arrow)
+    let fullFont = session.scaleMetrics.defaultFontSize()
+
+    session.setCrop(CGRect(x: 100, y: 100, width: 320, height: 240))
+    #expect(session.defaultStrokeWidth(for: .arrow) < fullStroke)
+    #expect(session.scaleMetrics.defaultFontSize() < fullFont)
   }
 }
 

@@ -100,8 +100,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
   let privacyRipple = PrivacyCompletionRipple(frame: .zero)
   static let cornerRotationCursor: NSCursor = {
     let size = NSSize(width: 24, height: 24)
-    let symbol = NSImage(systemSymbolName: "arrow.trianglehead.turn.up.right", accessibilityDescription: nil)
-      ?? NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+    let symbol = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
     let foreground = symbol?.withSymbolConfiguration(.init(pointSize: 20, weight: .medium))?
       .withSymbolConfiguration(.init(paletteColors: [.black]))
     let outline = symbol?.withSymbolConfiguration(.init(pointSize: 20, weight: .medium))?
@@ -798,7 +797,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
     } else if session.tool == .ruler {
       dragStart = point; session.select(nil)
       let startPoint = event.modifierFlags.contains(.option) ? point : session.snapRulerPoint(point, scale: scale).point
-      rulerPreview = AnnotationMark(tool: .ruler, points: [startPoint, startPoint], color: session.color(for: .ruler), width: session.strokeWidth(for: .ruler))
+      rulerPreview = AnnotationMark(tool: .ruler, points: [startPoint, startPoint], color: session.color(for: .ruler), width: session.strokeWidth(for: .ruler), fontSize: session.scaleMetrics.defaultMeasurementFontSize)
       alignmentGuides = []
     } else if session.tool == .text {
       beginText(at: point)

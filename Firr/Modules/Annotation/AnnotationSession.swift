@@ -303,18 +303,38 @@ import Observation
     }
     return toolColors[tool] ?? .red
   }
+  var scaleMetrics: AnnotationScaleMetrics {
+    let referenceSize: CGSize
+    if let crop = document.crop, crop.width >= 1, crop.height >= 1 {
+      referenceSize = crop.size
+    } else if let primary = imageLayers.first(where: { $0.id == primaryID }),
+              primary.frame.width >= 1, primary.frame.height >= 1 {
+      referenceSize = primary.frame.size
+    } else {
+      referenceSize = bounds.size
+    }
+    return AnnotationScaleMetrics(imageSize: referenceSize)
+  }
+  func defaultStrokeWidth(for tool: AnnotationTool) -> CGFloat {
+    scaleMetrics.defaultStrokeWidth(for: tool)
+  }
+  func strokeWidthRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
+    scaleMetrics.strokeWidthRange(for: tool)
+  }
+  var fontSizeRange: ClosedRange<CGFloat> {
+    scaleMetrics.fontSizeRange
+  }
   func strokeWidth(for tool: AnnotationTool) -> CGFloat {
     if tool == .select {
       if let selected = selectedMarks.first, ![.blur, .pixelate, .erase].contains(selected.tool) {
         return toolStrokeWidths[selected.tool] ?? selected.width
       }
-      return toolStrokeWidths[.select] ?? 3
+      return toolStrokeWidths[.select] ?? defaultStrokeWidth(for: .select)
     }
     if let selected = selectedMarks.first(where: { $0.tool == tool }), ![.blur, .pixelate, .erase].contains(selected.tool) {
       return toolStrokeWidths[tool] ?? selected.width
     }
-    if tool == .ruler { return toolStrokeWidths[.ruler] ?? 2 }
-    return toolStrokeWidths[tool] ?? 3
+    return toolStrokeWidths[tool] ?? defaultStrokeWidth(for: tool)
   }
   func preferredShapeFill(for tool: AnnotationTool) -> AnnotationColor? { shapeFillColors[tool] }
 
@@ -393,8 +413,11 @@ import Observation
     self.preferredImageCornerRadius = normalizedRadius ?? CaptureCornerStyle.pixelRadius(for: NSScreen.main?.backingScaleFactor ?? 2)
     self.toolColors = styleDefaults.toolColors()
     self.shapeFillColors = styleDefaults.shapeFillColors()
-    self.toolStrokeWidths = styleDefaults.toolStrokeWidths()
-    self.fontSize = styleDefaults.fontSize
+    let initialMetrics = AnnotationScaleMetrics(imageSize: CGSize(width: image.width, height: image.height))
+    self.toolStrokeWidths = styleDefaults.toolStrokeWidths().reduce(into: [:]) { result, entry in
+      result[entry.key] = initialMetrics.scaledStrokeWidth(from: entry.value, for: entry.key)
+    }
+    self.fontSize = initialMetrics.scaledFontSize(from: styleDefaults.fontSize)
     self.spotlightShape = styleDefaults.spotlightShape
     self.arrowStyle = styleDefaults.arrowStyle
     self.shapeTool = styleDefaults.shapeTool
@@ -933,16 +956,17 @@ import Observation
     }
   }
   private func applyToolStrokeWidth(_ value: CGFloat, for target: AnnotationTool) {
+    let metrics = scaleMetrics
     toolStrokeWidths[target] = value
-    styleDefaults.setStrokeWidth(value, for: target)
+    styleDefaults.setStrokeWidth(metrics.normalizedStrokeWidth(from: value, for: target), for: target)
     if target == .select || tool == .select {
       for mark in selectedMarks where ![.blur, .pixelate, .erase].contains(mark.tool) {
         toolStrokeWidths[mark.tool] = value
-        styleDefaults.setStrokeWidth(value, for: mark.tool)
+        styleDefaults.setStrokeWidth(metrics.normalizedStrokeWidth(from: value, for: mark.tool), for: mark.tool)
       }
     } else if let selected = selectedMarks.first, selected.tool == target {
       toolStrokeWidths[selected.tool] = value
-      styleDefaults.setStrokeWidth(value, for: selected.tool)
+      styleDefaults.setStrokeWidth(metrics.normalizedStrokeWidth(from: value, for: selected.tool), for: selected.tool)
     }
   }
   func setColor(_ value: AnnotationColor, for targetTool: AnnotationTool? = nil) {
@@ -960,7 +984,7 @@ import Observation
   func setFontSize(_ value: CGFloat) {
     commitPendingText?()
     fontSize = value
-    styleDefaults.setFontSize(value)
+    styleDefaults.setFontSize(scaleMetrics.normalizedFontSize(from: value))
     updateSelectedStyle(fontSize: value, targetTool: .text)
   }
   func setShapeFill(_ value: AnnotationColor?, for tool: AnnotationTool) {
@@ -1157,7 +1181,7 @@ import Observation
       let isBubble = mark.isTextBubble
       let paddingX = isBubble ? mark.fontSize * 0.4 : 0
       let bodyRect = isBubble ? mark.textBubbleRect : mark.textContentRect
-      let minContentWidth = max(mark.fontSize * 1.5, 20)
+      let minContentWidth = max(mark.fontSize * 1.5, 12)
       let minBodyWidth = minContentWidth + paddingX * 2
 
       var newOrigin = mark.points[0]
@@ -1287,6 +1311,7 @@ import Observation
       updated.marks[i].mapGeometry(scaled)
       if updated.marks[i].tool == .ruler, factor != 1 {
         updated.marks[i].measurementOverride = nil; updated.marks[i].measurementUnit = nil
+        if let size = updated.marks[i].textSize { updated.marks[i].textSize = max(1, size * factor) }
       }
       if updated.marks[i].tool == .text { updated.marks[i].fontSize *= factor; if let width = updated.marks[i].textWrapWidth { updated.marks[i].textWrapWidth = width * factor } }
       updated.marks[i].width *= factor
@@ -1532,6 +1557,7 @@ import Observation
       } else { updated.marks[i].points = updated.marks[i].points.map(point) }
       if updated.marks[i].tool == .ruler, scale != 1 {
         updated.marks[i].measurementOverride = nil; updated.marks[i].measurementUnit = nil
+        if let size = updated.marks[i].textSize { updated.marks[i].textSize = max(1, size * scale) }
       }
       if updated.marks[i].tool == .text { updated.marks[i].fontSize *= scale; if let width = updated.marks[i].textWrapWidth { updated.marks[i].textWrapWidth = width * scale } }
       updated.marks[i].width *= scale
@@ -1703,6 +1729,7 @@ import Observation
         return CGPoint(x: newX + normalizedX * newWidth, y: newY + normalizedY * newHeight)
       }
       if updated.marks[i].tool == .text { updated.marks[i].fontSize *= (widthScale + heightScale) / 2; if let width = updated.marks[i].textWrapWidth { updated.marks[i].textWrapWidth = width * (widthScale + heightScale) / 2 } }
+      if updated.marks[i].tool == .ruler, let size = updated.marks[i].textSize { updated.marks[i].textSize = max(1, size * (widthScale + heightScale) / 2) }
       updated.marks[i].width *= (widthScale + heightScale) / 2
     }
 
@@ -1780,7 +1807,7 @@ import Observation
   func stepTailDocument(for id: UUID, to point: CGPoint) -> AnnotationDocument { tailDocument(for: id, to: point) }
   func makeStep(at point: CGPoint) -> AnnotationMark {
     let stepWidth = strokeWidth(for: .step)
-    let length = max(14, stepWidth * 3) * 1.45
+    let length = max(7, stepWidth * 3) * 1.45
     let tip: CGPoint
     if let angle = lastStepTailAngle, angle.isFinite {
       tip = CGPoint(x: point.x + cos(angle) * length, y: point.y + sin(angle) * length)
@@ -1840,12 +1867,16 @@ import Observation
   func makeTextBubble(text: String, at point: CGPoint, wrapWidth: CGFloat? = nil) -> AnnotationMark {
     var mark = AnnotationMark(tool: .text, points: [point], color: color(for: .text), width: strokeWidth(for: .text), text: text, fontSize: fontSize)
     mark.textBubble = true
+    let minWrap = max(48, (fontSize * 4).rounded())
+    let preferredWrap = max(minWrap, min(bounds.width * 0.75, (fontSize * 8.67).rounded()))
     let available = bounds.maxX - point.x - fontSize * 0.4
-    let fallbackWidth = available > 100 ? available : 260
-    mark.textWrapWidth = max(1, wrapWidth ?? max(120, fallbackWidth))
+    let fallbackWidth = available > minWrap ? available : preferredWrap
+    mark.textWrapWidth = max(1, wrapWidth ?? max(minWrap, fallbackWidth))
     let rect = mark.textBubbleRect
-    let y = rect.maxY + 24 <= bounds.maxY ? rect.maxY + 24 : rect.minY - 24
-    let tailTip = CGPoint(x: rect.midX + min(12, rect.width * 0.15), y: y)
+    let tailOffset = max(8, (fontSize * 0.8).rounded())
+    let tailShiftX = max(4, (fontSize * 0.4).rounded())
+    let y = rect.maxY + tailOffset <= bounds.maxY ? rect.maxY + tailOffset : rect.minY - tailOffset
+    let tailTip = CGPoint(x: rect.midX + min(tailShiftX, rect.width * 0.15), y: y)
     mark.points.append(bounds.contains(point) ? clamped(tailTip) : tailTip)
     return mark
   }

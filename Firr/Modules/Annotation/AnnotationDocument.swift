@@ -151,6 +151,128 @@ nonisolated enum AnnotationArrowStyle: String, Codable, CaseIterable, Identifiab
   var preferenceObject: Any { rawValue }
 }
 
+/// Computes image-proportional default sizes and control ranges from pixel dimensions.
+/// Baseline scale 1.0 corresponds to an effective extent of 1000 px (e.g. a 1200×800 image).
+/// Extreme aspect ratios (such as scrolling captures or narrow banners) cap the long side
+/// at 2× the short side so annotations remain proportional to the visible content.
+nonisolated struct AnnotationScaleMetrics: Equatable, Sendable {
+  static let baselineExtent: CGFloat = 1000
+  static let minimumScale: CGFloat = 0.35
+  static let maximumScale: CGFloat = 8.0
+
+  static let baseStrokeWidth: CGFloat = 3
+  static let baseRulerWidth: CGFloat = 2
+  static let baseStepWidth: CGFloat = 5
+  static let baseFontSize: CGFloat = 30
+  static let baseMeasurementFontSize: CGFloat = 12
+
+  static let baseMaxStrokeWidth: CGFloat = 40
+  static let baseMinFontSize: CGFloat = 8
+  static let baseMaxFontSize: CGFloat = 144
+
+  let imageSize: CGSize
+  let effectiveExtent: CGFloat
+  let scale: CGFloat
+
+  init(imageSize: CGSize) {
+    let w = imageSize.width.isFinite && imageSize.width > 0 ? imageSize.width : Self.baselineExtent
+    let h = imageSize.height.isFinite && imageSize.height > 0 ? imageSize.height : Self.baselineExtent
+    let shortSide = min(w, h)
+    let cappedLongSide = min(max(w, h), shortSide * 2)
+    let extent = sqrt(shortSide * cappedLongSide)
+    self.imageSize = CGSize(width: w, height: h)
+    self.effectiveExtent = extent
+    self.scale = min(Self.maximumScale, max(Self.minimumScale, extent / Self.baselineExtent))
+  }
+
+  static func baseStrokeWidth(for tool: AnnotationTool) -> CGFloat {
+    switch tool {
+    case .ruler: baseRulerWidth
+    case .step: baseStepWidth
+    default: baseStrokeWidth
+    }
+  }
+
+  func strokeWidthRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
+    let lower: CGFloat = tool.isShape ? 0 : 1
+    let upper = max(14, (Self.baseMaxStrokeWidth * scale).rounded())
+    return lower...upper
+  }
+
+  var fontSizeRange: ClosedRange<CGFloat> {
+    let upper = max(48, (Self.baseMaxFontSize * scale).rounded())
+    return Self.baseMinFontSize...upper
+  }
+
+  func scaledStrokeWidth(from normalized: CGFloat, for tool: AnnotationTool) -> CGFloat {
+    guard normalized.isFinite else { return defaultStrokeWidth(for: tool) }
+    if tool.isShape && normalized <= 0 { return 0 }
+    let upper = max(Self.baseMaxStrokeWidth, strokeWidthRange(for: tool).upperBound)
+    return min(upper, max(1, (normalized * scale).rounded()))
+  }
+
+  func normalizedStrokeWidth(from pixelWidth: CGFloat, for tool: AnnotationTool) -> CGFloat {
+    guard pixelWidth.isFinite else { return Self.baseStrokeWidth(for: tool) }
+    if tool.isShape && pixelWidth <= 0 { return 0 }
+    let minWidth: CGFloat = tool.isShape ? 0 : 1
+    return min(Self.baseMaxStrokeWidth, max(minWidth, pixelWidth / scale))
+  }
+
+  func defaultStrokeWidth(for tool: AnnotationTool, normalizedOverride: CGFloat? = nil) -> CGFloat {
+    scaledStrokeWidth(from: normalizedOverride ?? Self.baseStrokeWidth(for: tool), for: tool)
+  }
+
+  func scaledFontSize(from normalized: CGFloat) -> CGFloat {
+    guard normalized.isFinite else { return defaultFontSize() }
+    let upper = max(Self.baseMaxFontSize, fontSizeRange.upperBound)
+    return min(upper, max(Self.baseMinFontSize, (normalized * scale).rounded()))
+  }
+
+  func normalizedFontSize(from pixelSize: CGFloat) -> CGFloat {
+    guard pixelSize.isFinite else { return Self.baseFontSize }
+    return min(Self.baseMaxFontSize, max(Self.baseMinFontSize, pixelSize / scale))
+  }
+
+  func defaultFontSize(normalizedOverride: CGFloat? = nil) -> CGFloat {
+    scaledFontSize(from: normalizedOverride ?? Self.baseFontSize)
+  }
+
+  var defaultMeasurementFontSize: CGFloat {
+    max(9, (Self.baseMeasurementFontSize * scale).rounded())
+  }
+
+  var fontSizePresets: [Int] {
+    Self.scaledAscendingPresets([14, 18, 24, 32, 48], scale: scale,
+      lower: Int(fontSizeRange.lowerBound), upper: Int(fontSizeRange.upperBound), minStep: 2)
+  }
+
+  var strokeWidthPresets: [(pixelWidth: Int, previewHeight: CGFloat)] {
+    let base: [CGFloat] = [3, 6, 12, 20]
+    let upper = Int(strokeWidthRange(for: .arrow).upperBound)
+    let scaled = Self.scaledAscendingPresets(base, scale: scale, lower: 1, upper: upper, minStep: 1)
+    return zip(scaled, base).map { ($0, $1) }
+  }
+
+  var stepWidthPresets: [(pixelWidth: Int, previewDiameter: CGFloat)] {
+    let base: [CGFloat] = [4, 6, 8, 12]
+    let upper = Int(strokeWidthRange(for: .step).upperBound)
+    let scaled = Self.scaledAscendingPresets(base, scale: scale, lower: 1, upper: upper, minStep: 1)
+    return zip(scaled, base).map { ($0, min(18, $1 * 2)) }
+  }
+
+  private static func scaledAscendingPresets(_ base: [CGFloat], scale: CGFloat,
+                                             lower: Int, upper: Int, minStep: Int) -> [Int] {
+    var result: [Int] = []
+    result.reserveCapacity(base.count)
+    for value in base {
+      let scaled = Int((value * scale).rounded())
+      let minimum = result.last.map { $0 + minStep } ?? lower
+      result.append(min(upper, max(minimum, scaled)))
+    }
+    return result
+  }
+}
+
 nonisolated struct AnnotationDocument: Codable, Equatable, Sendable {
   var marks: [AnnotationMark] = []
   var crop: CGRect?
@@ -338,7 +460,7 @@ nonisolated struct ArrowGeometry {
 
   var maxShaftRadius: CGFloat {
     let w = max(1, width)
-    return style == .tapered ? max(1.8, w * 0.65) : w / 2
+    return style == .tapered ? max(0.8, w * 0.65) : w / 2
   }
 
   init(points: [CGPoint], width: CGFloat, style: AnnotationArrowStyle = .line) {
@@ -388,7 +510,7 @@ nonisolated struct ArrowGeometry {
     let fallback = CGPoint(x: last.end.x - last.start.x, y: last.end.y - last.start.y)
     let vector = hypot(direction.x, direction.y) > 0.000001 ? direction : fallback
     let angle = atan2(vector.y, vector.x)
-    let length = min(segments.reduce(CGFloat.zero) { $0 + hypot($1.end.x - $1.start.x, $1.end.y - $1.start.y) } * 0.6, max(14, width * 4))
+    let length = min(segments.reduce(CGFloat.zero) { $0 + hypot($1.end.x - $1.start.x, $1.end.y - $1.start.y) } * 0.6, max(6, width * 4))
     let spread = CGFloat.pi / 6, end = last.end
     path.move(to: CGPoint(x: end.x - length * cos(angle - spread), y: end.y - length * sin(angle - spread)))
     path.addLine(to: end)
@@ -420,11 +542,11 @@ nonisolated struct ArrowGeometry {
     guard totalLength > 0.001 else { return path }
 
     let w = max(1, width)
-    let desiredHeadLength = max(14, w * 3.8)
+    let desiredHeadLength = max(6, w * 3.8)
     let headLength = min(totalLength * 0.55, desiredHeadLength)
     let headScale = desiredHeadLength > 0 ? (headLength / desiredHeadLength) : 1
-    let neckRadius = max(1.8, w * 0.65) * headScale
-    let tailRadius = min(neckRadius * 0.45, max(0.55, min(1.4, w * 0.12)) * headScale)
+    let neckRadius = max(0.8, w * 0.65) * headScale
+    let tailRadius = min(neckRadius * 0.45, max(0.5, w * 0.12) * headScale)
     let wingRadius = neckRadius * 2.75
 
     let shaftTargetLength = max(0, totalLength - headLength)
@@ -702,11 +824,12 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     self.arrowStyle = tool == .arrow ? arrowStyle : nil
   }
   var rectangleCornerRadius: CGFloat {
+    let cap = max(16, width * 4)
     if tool == .spotlight, spotlightShape != .circle {
-      return min(16, min(rect.width, rect.height) * 0.2) * spotlightMagnificationScale
+      return min(cap, min(rect.width, rect.height) * 0.2) * spotlightMagnificationScale
     }
     guard tool == .rectangle, roundedCorners == true else { return 0 }
-    return min(16, min(rect.width, rect.height) * 0.2)
+    return min(cap, min(rect.width, rect.height) * 0.2)
   }
   var rect: CGRect {
     guard let first = points.first else { return .zero }
@@ -752,14 +875,19 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     guard points.count == 2 else { return 0 }
     return hypot(points[1].x - points[0].x, points[1].y - points[0].y)
   }
+  var measurementTickLength: CGFloat { max(3, width * 2.5) }
+  var measurementLabelPaddingX: CGFloat { max(4, (measurementFontSize * (5.0 / 12.0)).rounded()) }
+  var measurementLabelPaddingY: CGFloat { max(2, (measurementFontSize * (3.0 / 12.0)).rounded()) }
+  var measurementLabelCornerRadius: CGFloat { max(4, measurementFontSize * 0.5) }
   @MainActor var measurementLabelYOffset: CGFloat {
     guard points.count == 2 else { return 0 }
     let size = (measurementText as NSString).size(withAttributes: [.font: measurementFont])
-    let labelWidth = size.width + 10
-    let labelHeight = size.height + 6
-    guard measurementLength < labelWidth + 16 else { return 0 }
-    let tick = max(6, width * 1.5)
-    let defaultDistance = labelHeight / 2 + tick + 4
+    let padX = measurementLabelPaddingX, padY = measurementLabelPaddingY
+    let labelWidth = size.width + padX * 2
+    let labelHeight = size.height + padY * 2
+    guard measurementLength < labelWidth + max(12, measurementFontSize * 1.3) else { return 0 }
+    let tick = measurementTickLength
+    let defaultDistance = labelHeight / 2 + tick + max(3, padY + 1)
     let baseTransform = CGAffineTransform(rotationAngle: measurementLabelAngle)
       .concatenating(CGAffineTransform(translationX: rect.midX, y: rect.midY))
     let negativeCenter = CGPoint(x: 0, y: -defaultDistance).applying(baseTransform)
@@ -768,7 +896,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     }
     return -defaultDistance
   }
-  var measurementFontSize: CGFloat { 12 }
+  var measurementFontSize: CGFloat { textSize ?? 12 }
   var measurementLabelAngle: CGFloat {
     guard points.count == 2 else { return 0 }
     var angle = atan2(points[1].y - points[0].y, points[1].x - points[0].x)
@@ -783,16 +911,18 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
   @MainActor var measurementFont: NSFont { .monospacedDigitSystemFont(ofSize: measurementFontSize, weight: .regular) }
   @MainActor var measurementLocalLabelRect: CGRect {
     let size = (measurementText as NSString).size(withAttributes: [.font: measurementFont])
+    let padX = measurementLabelPaddingX, padY = measurementLabelPaddingY
     let offsetY = measurementLabelYOffset
-    return CGRect(x: -size.width / 2 - 5, y: -size.height / 2 - 3 + offsetY,
-                  width: size.width + 10, height: size.height + 6)
+    return CGRect(x: -size.width / 2 - padX, y: -size.height / 2 - padY + offsetY,
+                  width: size.width + padX * 2, height: size.height + padY * 2)
   }
   @MainActor var measurementLabelRect: CGRect { measurementLocalLabelRect.applying(measurementLabelTransform) }
   @MainActor var measurementEditorRect: CGRect {
     let size = (measurementText as NSString).size(withAttributes: [.font: measurementFont])
+    let padX = measurementLabelPaddingX, padY = measurementLabelPaddingY
     let center = CGPoint(x: 0, y: measurementLabelYOffset).applying(measurementLabelTransform)
-    return CGRect(x: center.x - size.width / 2 - 5, y: center.y - size.height / 2 - 3,
-                  width: size.width + 10, height: size.height + 6)
+    return CGRect(x: center.x - size.width / 2 - padX, y: center.y - size.height / 2 - padY,
+                  width: size.width + padX * 2, height: size.height + padY * 2)
   }
   @MainActor func containsMeasurementLabel(_ point: CGPoint, tolerance: CGFloat = 0) -> Bool {
     measurementLocalLabelRect.insetBy(dx: -tolerance, dy: -tolerance)
@@ -829,7 +959,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
   }
   @MainActor func automaticTextBubbleTailAnchor(in bodyRect: CGRect? = nil) -> TextBubbleTailAnchor {
     let rect = bodyRect ?? textBubbleRect
-    let tip = points.dropFirst().first ?? CGPoint(x: rect.midX, y: rect.maxY + 24)
+    let tip = points.dropFirst().first ?? CGPoint(x: rect.midX, y: rect.maxY + max(8, fontSize * 0.8))
     let outLeft = max(0, rect.minX - tip.x)
     let outRight = max(0, tip.x - rect.maxX)
     let outTop = max(0, rect.minY - tip.y)
@@ -994,11 +1124,11 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     return CGPoint(x: center.x + (point.x - center.x) * cos(angle) - (point.y - center.y) * sin(angle),
                    y: center.y + (point.x - center.x) * sin(angle) + (point.y - center.y) * cos(angle))
   }
-  var stepRadius: CGFloat { max(14, width * 3) }
+  var stepRadius: CGFloat { max(7, width * 3) }
   var usesFixedStepTail: Bool { tool == .step && (stepRoundedRectangle == true || stepCircularBody == true) }
   var isCircularStep: Bool { tool == .step && stepCircularBody == true }
-  @MainActor var stepTailLength: CGFloat { isCircularStep ? max(8, stepBodyRect.height * 0.22) : 12 }
-  var stepCornerRadius: CGFloat { min(8, stepRadius * 0.4) }
+  @MainActor var stepTailLength: CGFloat { isCircularStep ? max(4, stepBodyRect.height * 0.22) : max(6, stepRadius * 0.85) }
+  var stepCornerRadius: CGFloat { stepRadius * 0.4 }
   @MainActor var stepBodyRect: CGRect {
     let center = points.first ?? .zero, radius = stepRadius
     let textWidth = (String(number) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: radius * 1.15, weight: .regular)]).width
@@ -1071,7 +1201,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
         path.addCurve(to: q, control1: CGPoint(x: p.x + u.dx * factor, y: p.y + u.dy * factor),
                       control2: CGPoint(x: q.x - v.dx * factor, y: q.y - v.dy * factor))
       }
-      let radius = max(2, stepTailLength * 0.22)
+      let radius = max(1.5, stepTailLength * 0.22)
       let cap = CGPoint(x: tip.x - ux * radius, y: tip.y - uy * radius)
       let upper = CGPoint(x: cap.x - uy * radius, y: cap.y + ux * radius)
       let lower = CGPoint(x: cap.x + uy * radius, y: cap.y - ux * radius)
@@ -1171,7 +1301,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
   }
   @MainActor private var unrotatedHitBounds: CGRect {
     if tool == .arrow, !arrowGeometry.segments.isEmpty { return arrowGeometry.strokedPath().boundingBoxOfPath }
-    if tool == .ruler { return rect.insetBy(dx: -max(6, width * 1.5), dy: -max(6, width * 1.5)).union(measurementLabelRect) }
+    if tool == .ruler { return rect.insetBy(dx: -measurementTickLength, dy: -measurementTickLength).union(measurementLabelRect) }
     if tool == .text, let origin = points.first {
       if isTextBubble { return textBubblePath.boundingBoxOfPath }
       let size = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .regular)])
@@ -1188,7 +1318,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
       return rect
     }
     if tool == .highlighter {
-      let hw = max(12, width * 4) / 2
+      let hw = max(4, width * 4) / 2
       return rect.insetBy(dx: -hw, dy: -hw)
     }
     let halfWidth = max(0.5, width / 2)

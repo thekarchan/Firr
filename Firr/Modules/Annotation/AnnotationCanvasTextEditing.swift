@@ -105,7 +105,7 @@ extension AnnotationCanvas: NSTextFieldDelegate {
     field.usesSingleLineMode = true
     field.isBordered = false; field.isBezeled = false; field.focusRingType = .none
     field.drawsBackground = true; field.backgroundColor = mark.color.nsColor; field.textColor = .white
-    field.wantsLayer = true; field.layer?.cornerRadius = 6 * scale; field.layer?.masksToBounds = true
+    field.wantsLayer = true; field.layer?.cornerRadius = mark.measurementLabelCornerRadius * scale; field.layer?.masksToBounds = true
     field.setAccessibilityLabel(NSLocalizedString("Distance and unit", comment: ""))
     field.delegate = self
     textField = field; textOrigin = rect.origin; editingRulerID = mark.id; session.isEditingAnnotation = true
