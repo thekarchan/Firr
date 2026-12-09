@@ -254,32 +254,74 @@ extension NativeApplicationTests {
   }
 
   @Test(arguments: [false, true])
-  func complexCanvasEdgeFallsBackToWhiteAndExplicitBackgroundTakesPrecedence(_ striped: Bool) throws {
+  func complexCanvasEdgePicksHighestProportionColorAndExplicitBackgroundTakesPrecedence(_ striped: Bool) throws {
     let context = try #require(CGContext(data: nil, width: 120, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.setFillColor(CGColor(gray: 0.25, alpha: 1))
+    let darkSlate = CGColor(srgbRed: 0.16, green: 0.24, blue: 0.36, alpha: 1)
+    context.setFillColor(darkSlate)
     context.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
     context.clip(to: CGRect(x: 110, y: 0, width: 10, height: 80))
     if striped {
-      context.setFillColor(CGColor(gray: 0.75, alpha: 1))
-      for row in stride(from: 0, to: 80, by: 2) {
-        context.fill(CGRect(x: 110, y: row, width: 10, height: 1))
-      }
+      // Three distinct bands (40% red, 35% green, 25% blue): must pick the 40% dominant band rather than white or channel-median black.
+      context.setFillColor(CGColor(srgbRed: 0.80, green: 0.12, blue: 0.16, alpha: 1))
+      context.fill(CGRect(x: 110, y: 0, width: 10, height: 32))
+      context.setFillColor(CGColor(srgbRed: 0.12, green: 0.72, blue: 0.24, alpha: 1))
+      context.fill(CGRect(x: 110, y: 32, width: 10, height: 28))
+      context.setFillColor(CGColor(srgbRed: 0.14, green: 0.28, blue: 0.84, alpha: 1))
+      context.fill(CGRect(x: 110, y: 60, width: 10, height: 20))
     } else {
-      let gradient = try #require(CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-        colors: [CGColor(gray: 0.2, alpha: 1), CGColor(gray: 0.8, alpha: 1)] as CFArray, locations: nil))
+      // Non-uniform gradient lingering in dark slate across 55% of the edge before ramping to light gray.
+      let gradient = try #require(CGGradient(
+        colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+        colors: [
+          CGColor(srgbRed: 0.16, green: 0.24, blue: 0.36, alpha: 1),
+          CGColor(srgbRed: 0.18, green: 0.26, blue: 0.38, alpha: 1),
+          CGColor(srgbRed: 0.78, green: 0.80, blue: 0.82, alpha: 1)
+        ] as CFArray,
+        locations: [0.0, 0.55, 1.0]
+      ))
       context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: 80), options: [])
     }
-    let session = AnnotationSession(image: try #require(context.makeImage()))
+    let source = try #require(context.makeImage())
+    let expectedHex: String
+    if striped {
+      expectedHex = try #require(ColorSampling.hex(image: source, point: CGPoint(x: 119, y: 70)))
+    } else {
+      expectedHex = try #require(ColorSampling.edgeBackgroundColor(image: source, edge: .right)?.hexString)
+      #expect(expectedHex != "#FFFFFF")
+    }
+
+    let session = AnnotationSession(image: source)
     let mark = AnnotationMark(tool: .rectangle, points: [CGPoint(x: 100, y: 30), CGPoint(x: 145, y: 50)])
     session.add(mark)
     let sample = CGPoint(x: 135, y: 10)
-    #expect(ColorSampling.hex(image: session.image, point: sample) == "#FFFFFF")
+    let sampledHex = try #require(ColorSampling.hex(image: session.image, point: sample))
+    #expect(sampledHex == expectedHex)
+    #expect(sampledHex != "#FFFFFF")
+
     let blue = AnnotationColor(red: 0, green: 0, blue: 1)
     session.setBackground(blue)
     #expect(ColorSampling.hex(image: try AnnotationRenderer().render(session: session), point: sample) == blue.hexString)
     session.undoManager.undo()
-    #expect(ColorSampling.hex(image: session.image, point: sample) == "#FFFFFF")
+    #expect(ColorSampling.hex(image: session.image, point: sample) == expectedHex)
+  }
+
+  @Test func partiallyTransparentAndFullyTransparentEdgesResolveDominantOrWhiteFallback() throws {
+    let context = try #require(CGContext(data: nil, width: 100, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    // Left half opaque dark background with rounded-corner-like transparent ends (30% transparent, 70% dark).
+    context.setFillColor(CGColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
+    context.fill(CGRect(x: 0, y: 12, width: 50, height: 56))
+    // Right edge completely transparent.
+    let source = try #require(context.makeImage())
+    let darkHex = try #require(ColorSampling.hex(image: source, point: CGPoint(x: 2, y: 40)))
+
+    let session = AnnotationSession(image: source)
+    session.add(AnnotationMark(tool: .rectangle, points: [CGPoint(x: -20, y: 30), CGPoint(x: 120, y: 50)]))
+    let leftSample = CGPoint(x: 2, y: 10)
+    let rightSample = CGPoint(x: 130, y: 10)
+    #expect(ColorSampling.hex(image: session.image, point: leftSample) == darkHex)
+    #expect(ColorSampling.hex(image: session.image, point: rightSample) == "#FFFFFF")
   }
 
   @Test func legacyCanvasExpansionReopensWithItsOriginalWhiteFill() throws {

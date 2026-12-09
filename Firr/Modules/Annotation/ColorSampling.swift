@@ -21,6 +21,7 @@ import os
   }
 
   static func edgeBackgroundColor(image: CGImage, edge: CanvasEdge) -> AnnotationColor? {
+    guard image.width > 0, image.height > 0 else { return nil }
     let depthX = min(3, image.width), depthY = min(3, image.height)
     let strip: CGRect
     switch edge {
@@ -32,42 +33,100 @@ import os
     guard let edgeImage = image.cropping(to: strip) else { return nil }
     let width = edgeImage.width, height = edgeImage.height
     let pixelCount = width * height
-    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-      space: sRGBColorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+    guard pixelCount > 0,
+      let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: sRGBColorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
       let data = context.data else { return nil }
     context.interpolationQuality = .none
     context.draw(edgeImage, in: CGRect(x: 0, y: 0, width: width, height: height))
     let rgba = data.assumingMemoryBound(to: UInt8.self)
-    var histogram = [SIMD3<Int>](repeating: .zero, count: 256)
-    var opaqueCount = 0
+
+    let hasOpaquePixels = (0..<pixelCount).contains { rgba[$0 * 4 + 3] >= 200 }
+    let minAlpha: UInt8 = hasOpaquePixels ? 200 : 32
+
+    var binCounts = [Int](repeating: 0, count: 32768)
+    var activeBins: [Int] = []
+    var samples: [(bin: Int, packed: Int, r: Int, g: Int, b: Int)] = []
+    samples.reserveCapacity(pixelCount)
+
     for pixel in 0..<pixelCount {
       let index = pixel * 4
-      guard rgba[index + 3] == 255 else { continue }
-      histogram[Int(rgba[index])].x += 1
-      histogram[Int(rgba[index + 1])].y += 1
-      histogram[Int(rgba[index + 2])].z += 1
-      opaqueCount += 1
+      let a = rgba[index + 3]
+      guard a >= minAlpha else { continue }
+      let r: Int, g: Int, b: Int
+      if a == 255 {
+        r = Int(rgba[index])
+        g = Int(rgba[index + 1])
+        b = Int(rgba[index + 2])
+      } else {
+        let alpha = Double(a) / 255
+        r = min(255, max(0, Int((Double(rgba[index]) / alpha).rounded())))
+        g = min(255, max(0, Int((Double(rgba[index + 1]) / alpha).rounded())))
+        b = min(255, max(0, Int((Double(rgba[index + 2]) / alpha).rounded())))
+      }
+      let bin = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+      if binCounts[bin] == 0 { activeBins.append(bin) }
+      binCounts[bin] += 1
+      samples.append((bin, (r << 16) | (g << 8) | b, r, g, b))
     }
 
-    // Allow a few edge decorations or antialiased pixels without treating a gradient as a solid fill.
-    let requiredMatches = (pixelCount * 85 + 99) / 100
-    guard opaqueCount >= requiredMatches else { return nil }
-    func median(_ channel: KeyPath<SIMD3<Int>, Int>) -> Int {
-      var count = 0
-      return histogram.firstIndex { bucket in
-        count += bucket[keyPath: channel]
-        return count > opaqueCount / 2
-      } ?? 0
+    guard !activeBins.isEmpty else { return nil }
+
+    var bestBin = activeBins[0]
+    var bestScore = -1
+    var bestDirectCount = -1
+    for bin in activeBins {
+      let br = (bin >> 10) & 31
+      let bg = (bin >> 5) & 31
+      let bb = bin & 31
+      var neighborhood = 0
+      for dr in max(0, br - 1)...min(31, br + 1) {
+        for dg in max(0, bg - 1)...min(31, bg + 1) {
+          for db in max(0, bb - 1)...min(31, bb + 1) {
+            neighborhood += binCounts[(dr << 10) | (dg << 5) | db]
+          }
+        }
+      }
+      let direct = binCounts[bin]
+      let score = direct + neighborhood
+      if score > bestScore || (score == bestScore && direct > bestDirectCount) {
+        bestBin = bin
+        bestScore = score
+        bestDirectCount = direct
+      }
     }
-    let red = median(\.x), green = median(\.y), blue = median(\.z)
-    let matches = (0..<pixelCount).count { pixel in
-      let index = pixel * 4
-      return rgba[index + 3] == 255 && abs(Int(rgba[index]) - red) <= 10
-        && abs(Int(rgba[index + 1]) - green) <= 10 && abs(Int(rgba[index + 2]) - blue) <= 10
+
+    var exactCounts: [Int: Int] = [:]
+    var sumR = 0, sumG = 0, sumB = 0, clusterCount = 0
+    var modePacked = samples[0].packed
+    var modeCount = 0
+    for sample in samples where sample.bin == bestBin {
+      let nextCount = (exactCounts[sample.packed] ?? 0) + 1
+      exactCounts[sample.packed] = nextCount
+      if nextCount > modeCount {
+        modeCount = nextCount
+        modePacked = sample.packed
+      }
+      sumR += sample.r
+      sumG += sample.g
+      sumB += sample.b
+      clusterCount += 1
     }
-    guard matches >= requiredMatches else { return nil }
-    return AnnotationColor(red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
+
+    guard clusterCount > 0 else { return nil }
+    if modeCount * 4 >= clusterCount {
+      return AnnotationColor(
+        red: Double((modePacked >> 16) & 255) / 255,
+        green: Double((modePacked >> 8) & 255) / 255,
+        blue: Double(modePacked & 255) / 255
+      )
+    }
+    return AnnotationColor(
+      red: (Double(sumR) / Double(clusterCount)).rounded() / 255,
+      green: (Double(sumG) / Double(clusterCount)).rounded() / 255,
+      blue: (Double(sumB) / Double(clusterCount)).rounded() / 255
+    )
   }
 
   static func copy(_ hex: String) throws {

@@ -2301,9 +2301,12 @@ extension NativeApplicationTests {
 
     let output = try renderer.render(session: session)
     let bytes = try pixels(output)
-    let white = (60 * output.width + 1) * 4
+    let topExtension = (1 * output.width + 60) * 4
+    let leftExtension = (60 * output.width + 1) * 4
+    let sourceTopLeft = (14 * output.width + 17) * 4
     let clear = (83 * output.width + 126) * 4
-    #expect(Array(bytes[white..<(white + 4)]) == [255, 255, 255, 255])
+    #expect(Array(bytes[topExtension..<(topExtension + 4)]) == [255, 255, 255, 255])
+    #expect(Array(bytes[leftExtension..<(leftExtension + 4)]) == Array(bytes[sourceTopLeft..<(sourceTopLeft + 4)]))
     #expect(bytes[clear + 3] == 0)
 
     let archive = try JSONEncoder().encode(session.archive())
