@@ -403,4 +403,47 @@ import Testing
     #expect(try #require(NSBitmapImageRep(cgImage: secondRendered).colorAt(x: 0, y: 0)?.alphaComponent) == 1)
     secondEditor.window?.close()
   }
+
+  @Test func savePanelDefaultsToLastSelectedDirectoryOverConfiguredFolder() throws {
+    let savedLastDirectory = Preferences[.annotationLastSaveDirectory]
+    let savedBookmark = Preferences[.captureFolderBookmark]
+    defer {
+      Preferences[.annotationLastSaveDirectory] = savedLastDirectory
+      Preferences[.captureFolderBookmark] = savedBookmark
+    }
+
+    let root = FileManager.default.temporaryDirectory.appending(path: "Firr-SaveDir-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let configuredDir = root.appending(path: "Configured", directoryHint: .isDirectory)
+    let firstDir = root.appending(path: "First", directoryHint: .isDirectory)
+    let secondDir = root.appending(path: "Second", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: configuredDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: firstDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: secondDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    Preferences[.annotationLastSaveDirectory] = ""
+    Preferences[.captureFolderBookmark] = ""
+    #expect(CaptureFolder.lastSaveDirectoryURL == nil)
+    #expect(CaptureFolder.preferredSaveDirectoryURL == nil)
+
+    let context = try #require(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+    let controller = AnnotationWindowController(image: try #require(context.makeImage()), onClose: {})
+    defer { controller.window?.close() }
+
+    CaptureFolder.rememberSaveDirectory(for: firstDir.appending(path: "Firr-1.png"))
+    #expect(CaptureFolder.lastSaveDirectoryURL?.standardizedFileURL.path == firstDir.standardizedFileURL.path)
+    let firstPanel = controller.makeSavePanel()
+    defer { firstPanel.accessedDirectory?.stopAccessingSecurityScopedResource() }
+    #expect(firstPanel.panel.directoryURL?.standardizedFileURL.path == firstDir.standardizedFileURL.path)
+
+    // Subsequent saves update the remembered folder to the latest choice.
+    CaptureFolder.rememberSaveDirectory(for: secondDir.appending(path: "Firr-2.png"))
+    let secondPanel = controller.makeSavePanel()
+    defer { secondPanel.accessedDirectory?.stopAccessingSecurityScopedResource() }
+    #expect(secondPanel.panel.directoryURL?.standardizedFileURL.path == secondDir.standardizedFileURL.path)
+  }
 }

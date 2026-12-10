@@ -712,6 +712,17 @@ import UniformTypeIdentifiers
     session.isSavingToPhotos = false
   }
 
+  func makeSavePanel() -> (panel: NSSavePanel, accessedDirectory: URL?) {
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.png]
+    panel.nameFieldStringValue = CaptureFolder.filename()
+    let directory = CaptureFolder.preferredSaveDirectoryURL
+    let accessedDirectory = directory?.startAccessingSecurityScopedResource() == true ? directory : nil
+    panel.directoryURL = directory
+    panel.canCreateDirectories = true
+    return (panel, accessedDirectory)
+  }
+
   func saveImage() {
     if afterImageRepair({ $0.saveImage() }) { return }
     guard !session.hasPendingPrivacyRedaction else {
@@ -720,18 +731,13 @@ import UniformTypeIdentifiers
     }
     guard let window else { return }
     session.commitPendingText?()
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [.png]
-    panel.nameFieldStringValue = CaptureFolder.filename()
-    let directory = CaptureFolder.configuredURL
-    let directoryAccess = directory?.startAccessingSecurityScopedResource() ?? false
-    panel.directoryURL = directory
-    panel.canCreateDirectories = true
+    let (panel, accessedDirectory) = makeSavePanel()
     panel.beginSheetModal(for: window) { [weak self] response in
-      defer { if directoryAccess { directory?.stopAccessingSecurityScopedResource() } }
+      defer { accessedDirectory?.stopAccessingSecurityScopedResource() }
       guard let self, response == .OK, let url = panel.url else { return }
       do {
         _ = try self.writePNG(to: url)
+        CaptureFolder.rememberSaveDirectory(for: url)
         self.session.message = NSLocalizedString("Annotated image saved.", comment: "")
       } catch {
         LocalDiagnostics.shared.error(error, component: .annotation)

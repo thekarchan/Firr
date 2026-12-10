@@ -43,6 +43,7 @@ nonisolated extension Preferences.Keys {
   static let appLanguage = Preferences.Key<String>("firr.appLanguage", default: "", store: preferencesStore)
   static let editAfterCapture = Preferences.Key<Bool>("firr.editAfterCapture", default: true, store: preferencesStore)
   static let captureFolderBookmark = Preferences.Key<String>("firr.captureFolderBookmark", default: "", store: preferencesStore)
+  static let annotationLastSaveDirectory = Preferences.Key<String>("firr.annotation.lastSaveDirectory", default: "", store: preferencesStore)
   static let saveAfterCapture = Preferences.Key<Bool>("firr.saveAfterCapture", default: false, store: preferencesStore)
   static let setupGuideSeen = Preferences.Key<Bool>("firr.setupGuideSeen", default: false, store: preferencesStore)
   static let captureDelay = Preferences.Key<Int>("firr.captureDelay", default: 0, store: preferencesStore)
@@ -227,6 +228,7 @@ nonisolated extension Preferences.Key where Value == CGFloat {
 
 nonisolated extension Preferences.Key where Value == String {
   static var captureFolderBookmark: Self { Preferences.Keys.captureFolderBookmark }
+  static var annotationLastSaveDirectory: Self { Preferences.Keys.annotationLastSaveDirectory }
   static var appLanguage: Self { Preferences.Keys.appLanguage }
   static var translationTargetLanguage: Self { Preferences.Keys.translationTargetLanguage }
   static var ocrLineBreakMode: Self { Preferences.Keys.ocrLineBreakMode }

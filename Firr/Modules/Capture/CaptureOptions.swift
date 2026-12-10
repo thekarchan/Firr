@@ -80,6 +80,20 @@ nonisolated struct CapturePixelSize: Equatable, Sendable {
     cachedURL = resolved
     return resolved
   }
+  static var lastSaveDirectoryURL: URL? {
+    let raw = Preferences[.annotationLastSaveDirectory].trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else { return nil }
+    return URL(fileURLWithPath: raw, isDirectory: true)
+  }
+  static var preferredSaveDirectoryURL: URL? {
+    lastSaveDirectoryURL ?? configuredURL
+  }
+  static func rememberSaveDirectory(for fileURL: URL) {
+    guard fileURL.isFileURL else { return }
+    let path = fileURL.deletingLastPathComponent().standardizedFileURL.path
+    guard !path.isEmpty else { return }
+    Preferences[.annotationLastSaveDirectory] = path
+  }
   static func choose() async throws -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
