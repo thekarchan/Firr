@@ -274,9 +274,15 @@ extension NativeApplicationTests {
       withAttributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.black])
     NSGraphicsContext.restoreGraphicsState()
     let candidates = try await PrivacyRedactionDetector.shared.detect(image: #require(context.makeImage()), kind: .avatars)
-    #expect(candidates.count == avatars.count)
-    for avatar in avatars { #expect(candidates.contains { $0.rect.contains(avatar) }) }
-    #expect(candidates.allSatisfy { $0.rect.maxX < 74 }, "Names and message text must remain outside every redaction")
+    #expect(candidates.count == avatars.count * 2)
+    for avatar in avatars {
+      #expect(candidates.contains { $0.rect.contains(avatar) })
+      // Sender nickname beside the top of each avatar should also be redacted.
+      #expect(candidates.contains { $0.rect.minX > avatar.maxX && $0.rect.intersects(CGRect(x: 74, y: avatar.minY, width: 80, height: 16)) })
+    }
+    // Message body inside the bubble at y=306 must remain unredacted.
+    #expect(!candidates.contains { $0.rect.intersects(CGRect(x: 84, y: 306, width: 200, height: 18)) },
+      "Message text inside chat bubbles must remain outside redactions")
   }
 
   @Test func coloredAvatarsDoNotSuppressFaintAvatarBoundaries() async throws {
@@ -371,8 +377,14 @@ extension NativeApplicationTests {
     NSGraphicsContext.restoreGraphicsState()
     let image = try #require(context.makeImage())
     let candidates = try await PrivacyRedactionDetector.shared.detect(image: image, kind: .avatars)
-    #expect(candidates.count == avatars.count)
-    for avatar in avatars { #expect(candidates.contains { $0.rect.contains(avatar) }) }
+    #expect(candidates.count == avatars.count * 2)
+    for avatar in avatars {
+      #expect(candidates.contains { $0.rect.contains(avatar) })
+      // Sender name on the top line beside each avatar should also be redacted.
+      #expect(candidates.contains { $0.rect.minX >= 76 && $0.rect.minY <= avatar.minY + 10 && $0.rect.maxY < avatar.minY + 22 })
+      // Message body below the sender name must remain unredacted.
+      #expect(!candidates.contains { $0.rect.intersects(CGRect(x: 150, y: avatar.minY + 24, width: 160, height: 14)) })
+    }
   }
 
   @Test func longScreenshotDetectsSmallAvatarsAcrossOverlappingStrips() async throws {
@@ -643,6 +655,160 @@ extension NativeApplicationTests {
     #expect(abs(mapped.minX - (canvas.imageRect.minX + (rect.minX - geometry.crop.minX + geometry.inset) * scale)) < 0.01)
     #expect(abs(mapped.minY - (canvas.imageRect.minY + (rect.minY - geometry.crop.minY + geometry.inset) * scale)) < 0.01)
     #expect(abs(mapped.width - rect.width * scale) < 0.01 && abs(mapped.height - rect.height * scale) < 0.01)
+  }
+
+  @Test func universalAvatarsDetectStandaloneListSingleCardHorizontalStripAndCornerAvatar() async throws {
+    func drawRichCircularAvatar(_ rect: CGRect, in context: CGContext, seed: Int) {
+      context.saveGState()
+      context.addEllipse(in: rect)
+      context.clip()
+      let palette: [NSColor] = [.systemTeal, .systemOrange, .systemPink, .systemIndigo, .systemGreen, .systemYellow]
+      context.setFillColor(palette[seed % palette.count].cgColor)
+      context.fill(rect)
+      context.setFillColor(palette[(seed + 2) % palette.count].cgColor)
+      context.fillEllipse(in: CGRect(x: rect.minX + rect.width * 0.25, y: rect.minY + rect.height * 0.18,
+                                     width: rect.width * 0.5, height: rect.height * 0.42))
+      context.setFillColor(palette[(seed + 4) % palette.count].cgColor)
+      context.fillEllipse(in: CGRect(x: rect.minX + rect.width * 0.1, y: rect.minY + rect.height * 0.58,
+                                     width: rect.width * 0.8, height: rect.height * 0.55))
+      context.restoreGState()
+    }
+
+    // 1. Standalone comment/contact list on split dark-sidebar + white-card background (no chat bubbles).
+    do {
+      let width = 760, height = 420
+      let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      ctx.translateBy(x: 0, y: CGFloat(height)); ctx.scaleBy(x: 1, y: -1)
+      ctx.setFillColor(CGColor(red: 0.15, green: 0.16, blue: 0.20, alpha: 1))
+      ctx.fill(CGRect(x: 0, y: 0, width: 180, height: height))
+      ctx.setFillColor(NSColor.white.cgColor)
+      ctx.fill(CGRect(x: 180, y: 0, width: width - 180, height: height))
+      let avatars = [60, 150, 240].map { CGRect(x: 210, y: $0, width: 44, height: 44) }
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+      for (index, avatar) in avatars.enumerated() {
+        drawRichCircularAvatar(avatar, in: ctx, seed: index)
+        ("User \(index + 1)" as NSString).draw(at: CGPoint(x: 268, y: avatar.minY + 2),
+          withAttributes: [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.black])
+        ("Comment body line for review" as NSString).draw(at: CGPoint(x: 268, y: avatar.minY + 23),
+          withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.darkGray])
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      let detected = try await PrivacyRedactionDetector.shared.detect(image: #require(ctx.makeImage()), kind: .avatars)
+      for avatar in avatars {
+        #expect(detected.contains { $0.rect.contains(CGPoint(x: avatar.midX, y: avatar.midY)) })
+      }
+    }
+
+    // 2. Single profile card (only 1 avatar) + top-right navbar avatar.
+    do {
+      let width = 760, height = 360
+      let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      ctx.translateBy(x: 0, y: CGFloat(height)); ctx.scaleBy(x: 1, y: -1)
+      ctx.setFillColor(CGColor(gray: 0.96, alpha: 1))
+      ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+      // Top navigation bar
+      ctx.setFillColor(CGColor(red: 0.14, green: 0.16, blue: 0.22, alpha: 1))
+      ctx.fill(CGRect(x: 0, y: 0, width: width, height: 56))
+      let cornerAvatar = CGRect(x: 700, y: 10, width: 36, height: 36)
+      drawRichCircularAvatar(cornerAvatar, in: ctx, seed: 3)
+      // Single profile card
+      ctx.setFillColor(NSColor.white.cgColor)
+      ctx.fill(CGRect(x: 60, y: 110, width: 520, height: 140))
+      let profileAvatar = CGRect(x: 86, y: 142, width: 58, height: 58)
+      drawRichCircularAvatar(profileAvatar, in: ctx, seed: 1)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+      ("Alex Chen" as NSString).draw(at: CGPoint(x: 162, y: 146),
+        withAttributes: [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.black])
+      ("Product Designer based in Shanghai" as NSString).draw(at: CGPoint(x: 162, y: 174),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.gray])
+      NSGraphicsContext.restoreGraphicsState()
+      let detected = try await PrivacyRedactionDetector.shared.detect(image: #require(ctx.makeImage()), kind: .avatars)
+      #expect(detected.contains { $0.rect.contains(CGPoint(x: profileAvatar.midX, y: profileAvatar.midY)) })
+      #expect(detected.contains { $0.rect.contains(CGPoint(x: cornerAvatar.midX, y: cornerAvatar.midY)) })
+      // Profile display name ("Alex Chen") beside the avatar should also be redacted.
+      #expect(detected.contains { $0.rect.intersects(CGRect(x: 162, y: 146, width: 90, height: 22)) })
+    }
+
+    // 3. Horizontal avatar row (group members / reaction strip).
+    do {
+      let width = 640, height = 240
+      let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      ctx.translateBy(x: 0, y: CGFloat(height)); ctx.scaleBy(x: 1, y: -1)
+      ctx.setFillColor(NSColor.white.cgColor)
+      ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+      let rowAvatars = [80, 150, 220, 290].map { CGRect(x: $0, y: 90, width: 44, height: 44) }
+      for (index, avatar) in rowAvatars.enumerated() {
+        drawRichCircularAvatar(avatar, in: ctx, seed: index)
+      }
+      let detected = try await PrivacyRedactionDetector.shared.detect(image: #require(ctx.makeImage()), kind: .avatars)
+      for avatar in rowAvatars {
+        #expect(detected.contains { $0.rect.contains(CGPoint(x: avatar.midX, y: avatar.midY)) })
+      }
+    }
+  }
+
+  @Test func avatarRedactionCoversSmallPortraitAvatarWithoutRedactingLargePhoto() async throws {
+    let fixtureURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .appendingPathComponent("Fixtures/guy.jpeg")
+    let source = try #require(NSImage(contentsOf: fixtureURL)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    let width = 820, height = 560
+    let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    ctx.setFillColor(NSColor.white.cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+    // Draw small circular portrait avatar near top-left (CGContext y is bottom-up here).
+    let avatarTopLeft = CGRect(x: 40, y: 36, width: 52, height: 52)
+    let avatarCG = CGRect(x: avatarTopLeft.minX, y: CGFloat(height) - avatarTopLeft.maxY,
+                          width: avatarTopLeft.width, height: avatarTopLeft.height)
+    ctx.saveGState()
+    ctx.addEllipse(in: avatarCG)
+    ctx.clip()
+    ctx.draw(source, in: avatarCG)
+    ctx.restoreGState()
+
+    // Draw a large article photo with the same person below (should NOT be redacted by .avatars).
+    let largeTopLeft = CGRect(x: 110, y: 140, width: 420, height: 360)
+    let largeCG = CGRect(x: largeTopLeft.minX, y: CGFloat(height) - largeTopLeft.maxY,
+                         width: largeTopLeft.width, height: largeTopLeft.height)
+    ctx.draw(source, in: largeCG)
+
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: CGFloat(height)); ctx.scaleBy(x: 1, y: -1)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+    ("Daniel Wu" as NSString).draw(at: CGPoint(x: 108, y: 42),
+      withAttributes: [.font: NSFont.boldSystemFont(ofSize: 16), .foregroundColor: NSColor.black])
+    ("Shared a new photo" as NSString).draw(at: CGPoint(x: 108, y: 66),
+      withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.gray])
+    NSGraphicsContext.restoreGraphicsState()
+    ctx.restoreGState()
+
+    let detected = try await PrivacyRedactionDetector.shared.detect(image: #require(ctx.makeImage()), kind: .avatars)
+    #expect(detected.contains { $0.rect.contains(CGPoint(x: avatarTopLeft.midX, y: avatarTopLeft.midY)) })
+    #expect(!detected.contains { candidate in
+      let overlap = candidate.rect.intersection(largeTopLeft)
+      return !overlap.isNull && overlap.width * overlap.height > largeTopLeft.width * largeTopLeft.height * 0.25
+    }, "Large article photo must be left to Redact faces, not Redact chat avatars")
+  }
+
+  @Test func nicknameFilteringStripsTimestampsAndRejectsNonNicknames() {
+    let stripped = PrivacyRedactionDetector.nicknamePrefixRange(in: "Robin  10:30")
+    #expect(stripped.map { String("Robin  10:30"[$0]) } == "Robin")
+    let relative = PrivacyRedactionDetector.nicknamePrefixRange(in: "小林 · 5分钟前")
+    #expect(relative.map { String("小林 · 5分钟前"[$0]) } == "小林")
+    #expect(PrivacyRedactionDetector.looksLikeNickname("小林（斯理小）"))
+    #expect(PrivacyRedactionDetector.looksLikeNickname("Alex Chen"))
+    #expect(PrivacyRedactionDetector.looksLikeNickname("Robin 10:30"))
+    #expect(!PrivacyRedactionDetector.looksLikeNickname("14:32"))
+    #expect(!PrivacyRedactionDetector.looksLikeNickname("昨天"))
+    #expect(!PrivacyRedactionDetector.looksLikeNickname("We can send the draft over after the meeting."))
   }
 
   private func checker() throws -> CGImage {

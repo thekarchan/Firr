@@ -154,11 +154,51 @@ import os
     #expect(!SensitiveTextMatcher.validIdentity("110105194912310021"))
     #expect(SensitiveTextMatcher.validLuhn("4111111111111111"))
     #expect(!SensitiveTextMatcher.validLuhn("4111111111111112"))
-    for text in ["订单号 ABC12345", "版本 2026.10.23", "金额 123.45", "0000000000000000", "普通文字，没有个人信息", "1岁 3岁 18岁 30岁 40岁 50岁 60岁", "生成 10 条", "提交", "入学日期 2026年09月01日", "预计毕业日期 2029年01月31日"] {
+    for text in ["订单号 ABC12345", "版本 2026.10.23", "Release 2026.10.31", "金额 123.45", "金额 1998元", "0000000000000000", "普通文字，没有个人信息", "1岁 3岁 18岁 30岁 40岁 50岁 60岁", "生成 10 条", "提交"] {
       #expect(SensitiveTextMatcher.matches(in: text).isEmpty, "\(text)")
     }
     let identity = SensitiveTextMatcher.matches(in: "11010519491231002X")
     #expect(identity.count == 1 && identity.first?.kind == .identity)
+  }
+
+  @Test(arguments: [
+    // Addresses & address-like fields (without house numbers, rural, expanded labels, multi-line, English)
+    ("北京市朝阳区望京SOHO", "北京市朝阳区望京SOHO"),
+    ("广东省深圳市南山区粤海街道科技园", "广东省深圳市南山区粤海街道科技园"),
+    ("户籍地址：浙江省杭州市余杭区文一西路", "浙江省杭州市余杭区文一西路"),
+    ("通讯地址：上海市浦东新区陆家嘴环路", "上海市浦东新区陆家嘴环路"),
+    ("籍贯：江苏省南京市玄武区", "江苏省南京市玄武区"),
+    ("住址：浙江省杭州市西湖区\n文三路90号3栋201室", "浙江省杭州市西湖区\n文三路90号3栋201室"),
+    ("Mailing address: 742 Evergreen Terrace", "742 Evergreen Terrace"),
+    ("Send mail to P.O. Box 12345 today", "P.O. Box 12345"),
+    ("Located in San Francisco, CA 94105", "San Francisco, CA 94105"),
+    // Years, dates & birth dates
+    ("入学日期 2026年09月01日", "2026年09月01日"),
+    ("预计毕业日期 2029年01月31日", "2029年01月31日"),
+    ("出生年月：1995年8月", "1995年8月"),
+    ("DOB: 04/08/1995", "04/08/1995"),
+    ("Born on Aug 4, 1995", "Aug 4, 1995"),
+    ("毕业于 2018年", "2018年"),
+    ("工作经历 2019-2023", "2019-2023"),
+    ("成立于 2024 总部", "2024"),
+    // Phone numbers (parenthesized area code, dot-separated, HK/TW, 400 hotline, labeled)
+    ("座机：(010) 88886666", "(010) 88886666"),
+    ("电话：138.0013.8000", "138.0013.8000"),
+    ("香港电话 +852 9123 4567", "+852 9123 4567"),
+    ("客服热线 400-123-4567", "400-123-4567"),
+    ("传真：021-62345678", "021-62345678"),
+    // Names (expanded Chinese/English labels, minority separator, phone-adjacent, unlabeled NLTagger)
+    ("收件人：王小明", "王小明"),
+    ("联系人：李建国", "李建国"),
+    ("户名：赵敏", "赵敏"),
+    ("患者：买买提·艾力", "买买提·艾力"),
+    ("Passenger: John Smith", "John Smith"),
+    ("张三 13800138000", "张三"),
+    ("13800138000 李四", "李四"),
+    ("Please ask Michael Jordan to review this", "Michael Jordan")
+  ]) func matchesExpandedAddressesYearsDatesPhonesAndNames(_ fixture: (String, String)) {
+    let values = SensitiveTextMatcher.matches(in: fixture.0).map { (fixture.0 as NSString).substring(with: $0.range) }
+    #expect(values.contains(fixture.1), "Expected '\(fixture.1)' in matches: \(values) for '\(fixture.0)'")
   }
 
   @Test(arguments: [
@@ -467,14 +507,25 @@ import os
   }
 
   @Test func localVisionMixedTextLocatesOnlyEmailAndPhone() async throws {
-    let image = try textImage(["Name Alice   alice@example.com   Status Active", "联系电话：13800138000  姓名张三", "Ship to 123 Main Street Apt 4B", "地址：广东省深圳市南山区科技路100号"])
+    let image = try textImage(["User   alice@example.com   Status Active", "联系电话：13800138000  姓名张三", "Ship to 123 Main Street Apt 4B", "地址：广东省深圳市南山区科技路100号"])
     let result = try await OCRWorkerClient.detectSensitive(image: image)
     #expect(result.candidates.count >= 4)
     #expect(result.candidates.allSatisfy { $0.isIncluded })
-    // First line starts at y=20. Neither its Name prefix nor its Status suffix may be covered.
+    // First line starts at y=20. Neither its User prefix nor its Status suffix may be covered.
     let firstLine = result.candidates.filter { $0.rect.minY < 65 }
     #expect(!firstLine.isEmpty)
-    #expect(firstLine.allSatisfy { $0.rect.minX > 150 && $0.rect.maxX < 800 })
+    #expect(firstLine.allSatisfy { $0.rect.minX > 80 && $0.rect.maxX < 800 })
+  }
+
+  @Test func visionLocatesExpandedChineseNameAddressYearBirthDateAndPhone() async throws {
+    let image = try textImage([
+      "收件人：王小明   出生年月：1995年8月",
+      "户籍地址：北京市朝阳区望京SOHO",
+      "联系电话：(010) 88886666   2024年"
+    ], fontSize: 28)
+    let result = try await SensitiveTextDetector.detect(image: image)
+    #expect(result.candidates.count >= 5)
+    #expect(result.unlocatedCount == 0)
   }
 
   @Test func visionLocatesLabeledCredentialsAndDocumentNumbersWithinTheirOwnRows() async throws {
@@ -549,7 +600,7 @@ import os
 
   @Test(arguments: [CGFloat(18), CGFloat(28), CGFloat(38)], [false, true])
   func regressionAcrossFontSizesAndTexturedBackgroundPreservesPrecision(_ fontSize: CGFloat, _ texturedBackground: Bool) async throws {
-    let image = try textImage(["Name Alice   alice@example.com   Status Active",
+    let image = try textImage(["User   alice@example.com   Status Active",
       "联系电话：13800138000  姓名张三",
       "Ship to 123 Main Street Apt 4B",
       "地址：广东省深圳市南山区科技路100号"], fontSize: fontSize, textured: texturedBackground)
@@ -558,8 +609,8 @@ import os
     #expect(result.candidates.allSatisfy { $0.isIncluded })
     let firstLine = result.candidates.filter { $0.rect.minY < 70 }
     #expect(!firstLine.isEmpty)
-    // Even at varied font sizes or textured backgrounds, the email box must not cover "Name" or "Status Active".
-    #expect(firstLine.allSatisfy { $0.rect.minX > 80 && $0.rect.maxX < 1100 })
+    // Even at varied font sizes or textured backgrounds, the email box must not cover "User" or "Status Active".
+    #expect(firstLine.allSatisfy { $0.rect.minX > 60 && $0.rect.maxX < 1100 })
   }
 
   @Test func scanningTransformedCompositionMapsBackToCanvas() async throws {

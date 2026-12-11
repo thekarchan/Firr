@@ -109,7 +109,7 @@ actor PrivacyRedactionDetector {
     text.usesLanguageCorrection = false
     text.automaticallyDetectsLanguage = true
     text.recognitionLanguages = OCRLanguagePreferences.resolved([], supported: try text.supportedRecognitionLanguages())
-    var contours: [CGRect] = [], textBoxes: [CGRect] = []
+    var contours: [CGRect] = [], textLines: [RecognizedTextLine] = []
     // Keep small avatars and messages legible in tall scrolling screenshots.
     // Tile evidence is collected in source coordinates before matching columns.
     let stripHeight = 2048, overlap = 384
@@ -124,9 +124,10 @@ actor PrivacyRedactionDetector {
         guard let input = needsStrips ? image.cropping(to: area) : image else { return }
         let first = index == 0, last = index == starts.count - 1
         let stripSize = area.size
-        // RGB components retain equally bright color boundaries. Edge
-        // components fill in low-contrast outlines against local backgrounds.
-        let components = try Self.colorComponents(input) + Self.edgeComponents(input)
+        // RGB components retain equally bright color boundaries. Edge and
+        // contour components fill in low-contrast and card/wallpaper outlines.
+        let components = try Self.colorComponents(input) + Self.edgeComponents(input) +
+          Self.highContrastEdgeComponents(input) + Self.contourComponents(input)
         // A uniform strip has no message or avatar boundaries for OCR to support.
         guard !needsStrips || !components.isEmpty else { return }
         contours += components.compactMap { rect in
@@ -137,17 +138,37 @@ actor PrivacyRedactionDetector {
         }
         try Task.checkCancellation()
         try VNImageRequestHandler(cgImage: input, orientation: .up).perform([text])
-        textBoxes += (text.results ?? []).compactMap { observation in
+        textLines += (text.results ?? []).compactMap { observation in
           let rect = Self.pixelRect(observation.boundingBox, size: stripSize)
           // Assign overlap to one strip to avoid counting the same OCR line twice.
           guard (first || rect.midY >= CGFloat(overlap / 2)),
                 (last || rect.midY < stripSize.height - CGFloat(overlap / 2)) else { return nil }
-          return rect.offsetBy(dx: 0, dy: area.minY)
+          let fullRect = rect.offsetBy(dx: 0, dy: area.minY)
+          let candidate = observation.topCandidates(1).first
+          let content = candidate?.string ?? ""
+          var nicknameRect = fullRect
+          if let candidate, let prefixRange = Self.nicknamePrefixRange(in: content),
+             let subBox = try? candidate.boundingBox(for: prefixRange)?.boundingBox,
+             subBox.width > 0, subBox.height > 0 {
+            nicknameRect = Self.pixelRect(subBox, size: stripSize).offsetBy(dx: 0, dy: area.minY)
+          }
+          return RecognizedTextLine(rect: fullRect, nicknameRect: nicknameRect, text: content)
         }
       }
     }
     try Task.checkCancellation()
-    return Self.avatarCandidates(contours: contours, text: textBoxes, size: size, seed: seed)
+    let textBoxes = textLines.map(\.rect)
+    let chatMatches = Self.avatarCandidates(contours: contours, text: textBoxes, size: size, seed: seed)
+    let humanDetections = try Self.detectAvatarHumans(in: image)
+    try Task.checkCancellation()
+    let universalMatches = try Self.universalAvatarCandidates(
+      image: image, contours: contours, text: textBoxes, humans: humanDetections, size: size
+    )
+    let avatars = Self.mergeAvatarCandidates(chatMatches + universalMatches, size: size)
+    let nicknames = Self.nicknameCandidates(
+      avatars: avatars.map(\.rect), textLines: textLines, contours: contours, size: size
+    )
+    return Self.mergeAvatarCandidates(avatars + nicknames, size: size)
   }
 
   nonisolated static func pixelRect(_ normalized: CGRect, size: CGSize) -> CGRect {
@@ -250,7 +271,7 @@ actor PrivacyRedactionDetector {
     return rects
   }
 
-  nonisolated private static func edgeComponents(_ image: CGImage) throws -> [CGRect] {
+  nonisolated private static func edgeComponents(_ image: CGImage, gradientThreshold: Int = 2) throws -> [CGRect] {
     let factor = min(1, 2048 / CGFloat(max(image.width, image.height)))
     let width = max(1, Int(CGFloat(image.width) * factor)), height = max(1, Int(CGFloat(image.height) * factor))
     guard width > 1, height > 1, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -268,7 +289,7 @@ actor PrivacyRedactionDetector {
         let gradient = max(abs(Int(bytes[pixel]) - Int(bytes[left])), abs(Int(bytes[pixel + 1]) - Int(bytes[left + 1])),
           abs(Int(bytes[pixel + 2]) - Int(bytes[left + 2])), abs(Int(bytes[pixel]) - Int(bytes[above])),
           abs(Int(bytes[pixel + 1]) - Int(bytes[above + 1])), abs(Int(bytes[pixel + 2]) - Int(bytes[above + 2])))
-        edges[index] = gradient >= 2
+        edges[index] = gradient >= gradientThreshold
       }
     }
     var rects: [CGRect] = [], stack: [Int32] = []
@@ -299,6 +320,40 @@ actor PrivacyRedactionDetector {
       }
     }
     return rects
+  }
+
+  nonisolated private static func highContrastEdgeComponents(_ image: CGImage) throws -> [CGRect] {
+    try edgeComponents(image, gradientThreshold: 18)
+  }
+
+  nonisolated private static func contourComponents(_ image: CGImage) throws -> [CGRect] {
+    try autoreleasepool {
+      try Task.checkCancellation()
+      let size = CGSize(width: image.width, height: image.height)
+      let shortest = min(size.width, size.height)
+      let minimum = max(12, shortest * 0.012)
+      let maximum = min(320, shortest * 0.25)
+      let request = VNDetectContoursRequest()
+      request.contrastAdjustment = 1.5
+      request.detectsDarkOnLight = true
+      request.maximumImageDimension = 1024
+      try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
+      guard let observation = request.results?.first else { return [] }
+      let limit = min(observation.contourCount, 800)
+      var rects: [CGRect] = []
+      for index in 0..<limit {
+        if index % 64 == 0 { try Task.checkCancellation() }
+        guard let contour = try? observation.contour(at: index) else { continue }
+        let normalized = contour.normalizedPath.boundingBoxOfPath
+        guard !normalized.isNull, !normalized.isEmpty else { continue }
+        let rect = pixelRect(normalized, size: size)
+        guard rect.width >= minimum, rect.height >= minimum,
+              rect.width <= maximum, rect.height <= maximum,
+              (0.72...1.38).contains(rect.width / rect.height) else { continue }
+        rects.append(rect)
+      }
+      return rects
+    }
   }
 
   /// A layout heuristic, not an avatar classifier. Image contents are never compared.
@@ -636,6 +691,626 @@ actor PrivacyRedactionDetector {
       }
     }
     return avatars
+  }
+
+  nonisolated private struct HumanDetection: Sendable {
+    let rect: CGRect
+    let confidence: Float
+    let isFace: Bool
+  }
+
+  nonisolated private struct AvatarVisualProfile: Sendable {
+    let circularMaskScore: CGFloat
+    let visualRichness: CGFloat
+    let borderConsistency: CGFloat
+    let colorfulness: CGFloat
+
+    var isLikelyAvatar: Bool {
+      (visualRichness >= 0.40 && borderConsistency >= 0.35) ||
+        (circularMaskScore >= 0.55 && (visualRichness >= 0.25 || colorfulness >= 0.28) && borderConsistency >= 0.40)
+    }
+
+    var isStrongStandaloneAvatar: Bool {
+      (circularMaskScore >= 0.62 && (visualRichness >= 0.32 || colorfulness >= 0.30) && borderConsistency >= 0.45) ||
+        (visualRichness >= 0.52 && borderConsistency >= 0.50)
+    }
+  }
+
+  nonisolated private struct AvatarBitmapSampler {
+    let image: CGImage
+    let width: Int
+    let height: Int
+    let factor: CGFloat
+    let bytes: [UInt8]
+
+    init?(image: CGImage) {
+      let isTallStrip = image.height > 2048 && image.height / 2 >= image.width
+      let factor: CGFloat = isTallStrip ? 0 : min(1, 1600 / CGFloat(max(image.width, image.height)))
+      self.image = image
+      self.factor = factor
+      if factor > 0 {
+        let w = max(1, Int(CGFloat(image.width) * factor))
+        let h = max(1, Int(CGFloat(image.height) * factor))
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+          bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+          let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        self.width = w
+        self.height = h
+        self.bytes = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: w * h * 4))
+      } else {
+        self.width = 0
+        self.height = 0
+        self.bytes = []
+      }
+    }
+
+    func profile(for rect: CGRect) -> AvatarVisualProfile {
+      if factor > 0, rect.width * factor >= 6, rect.height * factor >= 6 {
+        return sample(bytes: bytes, imgWidth: width, imgHeight: height,
+          rect: CGRect(x: rect.minX * factor, y: rect.minY * factor,
+                       width: rect.width * factor, height: rect.height * factor))
+      }
+      let pad: CGFloat = 4
+      let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+      let crop = rect.insetBy(dx: -pad, dy: -pad).integral.intersection(bounds)
+      guard crop.width >= 6, crop.height >= 6, let sub = image.cropping(to: crop) else {
+        return AvatarVisualProfile(circularMaskScore: 0, visualRichness: 0, borderConsistency: 0, colorfulness: 0)
+      }
+      let w = min(64, Int(crop.width)), h = min(64, Int(crop.height))
+      guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+        bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+        let data = context.data else {
+        return AvatarVisualProfile(circularMaskScore: 0, visualRichness: 0, borderConsistency: 0, colorfulness: 0)
+      }
+      context.draw(sub, in: CGRect(x: 0, y: 0, width: w, height: h))
+      let buf = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: w * h * 4))
+      let sx = CGFloat(w) / crop.width, sy = CGFloat(h) / crop.height
+      let local = CGRect(x: (rect.minX - crop.minX) * sx, y: (rect.minY - crop.minY) * sy,
+                         width: rect.width * sx, height: rect.height * sy)
+      return sample(bytes: buf, imgWidth: w, imgHeight: h, rect: local)
+    }
+
+    private func sample(bytes: [UInt8], imgWidth: Int, imgHeight: Int, rect: CGRect) -> AvatarVisualProfile {
+      func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat)? {
+        guard x >= 0, x < imgWidth, y >= 0, y < imgHeight else { return nil }
+        let idx = (y * imgWidth + x) * 4
+        guard idx + 3 < bytes.count, bytes[idx + 3] > 100 else { return nil }
+        return (CGFloat(bytes[idx]), CGFloat(bytes[idx + 1]), CGFloat(bytes[idx + 2]))
+      }
+      func diff(_ a: (CGFloat, CGFloat, CGFloat), _ b: (CGFloat, CGFloat, CGFloat)) -> CGFloat {
+        (abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2)) / (3.0 * 255.0)
+      }
+
+      // Sample outer 2px ring to estimate local background and cleanliness.
+      var ring: [(CGFloat, CGFloat, CGFloat)] = []
+      let stepCount = 12
+      let out = max(2, min(4, rect.width * 0.08))
+      for i in 0..<stepCount {
+        let t = (CGFloat(i) + 0.5) / CGFloat(stepCount)
+        let topX = Int((rect.minX + rect.width * t).rounded())
+        let leftY = Int((rect.minY + rect.height * t).rounded())
+        if let p = rgb(topX, Int((rect.minY - out).rounded())) { ring.append(p) }
+        if let p = rgb(topX, Int((rect.maxY + out).rounded())) { ring.append(p) }
+        if let p = rgb(Int((rect.minX - out).rounded()), leftY) { ring.append(p) }
+        if let p = rgb(Int((rect.maxX + out).rounded()), leftY) { ring.append(p) }
+      }
+      let bg: (CGFloat, CGFloat, CGFloat)
+      let borderConsistency: CGFloat
+      if !ring.isEmpty {
+        let count = CGFloat(ring.count)
+        bg = (ring.reduce(0) { $0 + $1.0 } / count,
+              ring.reduce(0) { $0 + $1.1 } / count,
+              ring.reduce(0) { $0 + $1.2 } / count)
+        let meanDev = ring.reduce(CGFloat(0)) { $0 + diff($1, bg) } / count
+        borderConsistency = max(0, min(1, 1 - meanDev * 4.5))
+      } else {
+        bg = (255, 255, 255)
+        borderConsistency = 0.5
+      }
+
+      // Sample 16x16 grid inside candidate rect.
+      let grid = 16
+      var innerColors: [(CGFloat, CGFloat, CGFloat)] = []
+      var cornerDiffSum: CGFloat = 0, cornerCount = 0
+      var innerBgDiffSum: CGFloat = 0
+      var buckets = Set<Int>()
+      var lumaSum: CGFloat = 0, lumaSqSum: CGFloat = 0
+      var satSum: CGFloat = 0
+      var gradSum: CGFloat = 0, gradCount = 0
+      var gridRGB = Array(repeating: (CGFloat(0), CGFloat(0), CGFloat(0)), count: grid * grid)
+      var gridValid = Array(repeating: false, count: grid * grid)
+
+      for gy in 0..<grid {
+        let ny = ((CGFloat(gy) + 0.5) / CGFloat(grid)) * 2 - 1
+        let py = Int((rect.minY + (CGFloat(gy) + 0.5) / CGFloat(grid) * rect.height).rounded())
+        for gx in 0..<grid {
+          let nx = ((CGFloat(gx) + 0.5) / CGFloat(grid)) * 2 - 1
+          let px = Int((rect.minX + (CGFloat(gx) + 0.5) / CGFloat(grid) * rect.width).rounded())
+          guard let c = rgb(px, py) else { continue }
+          gridRGB[gy * grid + gx] = c
+          gridValid[gy * grid + gx] = true
+          let r2 = nx * nx + ny * ny
+          if r2 > 1.05 {
+            cornerDiffSum += diff(c, bg)
+            cornerCount += 1
+          } else if r2 <= 0.78 {
+            innerColors.append(c)
+            innerBgDiffSum += diff(c, bg)
+            let bucket = (Int(c.0) >> 5) << 6 | (Int(c.1) >> 5) << 3 | (Int(c.2) >> 5)
+            buckets.insert(bucket)
+            let luma = (0.299 * c.0 + 0.587 * c.1 + 0.114 * c.2) / 255.0
+            lumaSum += luma; lumaSqSum += luma * luma
+            let maxC = max(c.0, max(c.1, c.2)), minC = min(c.0, min(c.1, c.2))
+            satSum += (maxC - minC) / 255.0
+            if gx > 0, gridValid[gy * grid + gx - 1] {
+              gradSum += diff(c, gridRGB[gy * grid + gx - 1]); gradCount += 1
+            }
+            if gy > 0, gridValid[(gy - 1) * grid + gx] {
+              gradSum += diff(c, gridRGB[(gy - 1) * grid + gx]); gradCount += 1
+            }
+          }
+        }
+      }
+
+      guard !innerColors.isEmpty else {
+        return AvatarVisualProfile(circularMaskScore: 0, visualRichness: 0, borderConsistency: borderConsistency, colorfulness: 0)
+      }
+      let innerCount = CGFloat(innerColors.count)
+      let innerBgDiff = innerBgDiffSum / innerCount
+      let cornerBgDiff = cornerCount > 0 ? cornerDiffSum / CGFloat(cornerCount) : 1
+      let circularMaskScore: CGFloat
+      if innerBgDiff > 0.06 {
+        let cornerMatch = max(0, min(1, 1 - cornerBgDiff * 5.0))
+        let separation = max(0, min(1, (innerBgDiff - cornerBgDiff) * 3.5))
+        circularMaskScore = cornerMatch * 0.55 + separation * 0.45
+      } else {
+        circularMaskScore = 0
+      }
+
+      let bucketScore = min(1, CGFloat(max(0, buckets.count - 2)) / 14.0)
+      let meanLuma = lumaSum / innerCount
+      let lumaStd = sqrt(max(0, lumaSqSum / innerCount - meanLuma * meanLuma))
+      let stdScore = min(1, lumaStd / 0.22)
+      let gradScore = gradCount > 0 ? min(1, (gradSum / CGFloat(gradCount)) / 0.12) : 0
+      let visualRichness = bucketScore * 0.5 + stdScore * 0.3 + gradScore * 0.2
+      let colorfulness = min(1, (satSum / innerCount) * 1.8)
+
+      return AvatarVisualProfile(
+        circularMaskScore: circularMaskScore,
+        visualRichness: visualRichness,
+        borderConsistency: borderConsistency,
+        colorfulness: colorfulness
+      )
+    }
+  }
+
+  nonisolated private static func detectAvatarHumans(in image: CGImage) throws -> [HumanDetection] {
+    var detections: [HumanDetection] = []
+    func scan(input: CGImage, origin: CGPoint, includeUpperBody: Bool) throws {
+      try autoreleasepool {
+        try Task.checkCancellation()
+        let inputSize = CGSize(width: input.width, height: input.height)
+        let faceRequest = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: input, orientation: .up).perform([faceRequest])
+        detections += (faceRequest.results ?? []).map {
+          HumanDetection(
+            rect: pixelRect($0.boundingBox, size: inputSize).offsetBy(dx: origin.x, dy: origin.y),
+            confidence: $0.confidence,
+            isFace: true
+          )
+        }
+        if includeUpperBody {
+          try Task.checkCancellation()
+          let humanRequest = VNDetectHumanRectanglesRequest()
+          humanRequest.upperBodyOnly = true
+          try? VNImageRequestHandler(cgImage: input, orientation: .up).perform([humanRequest])
+          detections += (humanRequest.results ?? []).map {
+            HumanDetection(
+              rect: pixelRect($0.boundingBox, size: inputSize).offsetBy(dx: origin.x, dy: origin.y),
+              confidence: $0.confidence,
+              isFace: false
+            )
+          }
+        }
+      }
+    }
+    try scan(input: image, origin: .zero, includeUpperBody: true)
+    for tileRect in faceTiles(width: image.width, height: image.height) {
+      try Task.checkCancellation()
+      if let tile = image.cropping(to: tileRect) {
+        try scan(input: tile, origin: tileRect.origin, includeUpperBody: false)
+      }
+    }
+    return detections
+  }
+
+  nonisolated private static func universalAvatarCandidates(
+    image: CGImage,
+    contours: [CGRect],
+    text: [CGRect],
+    humans: [HumanDetection],
+    size: CGSize
+  ) throws -> [PrivacyRedactionCandidate] {
+    let bounds = CGRect(origin: .zero, size: size)
+    let shortest = min(size.width, size.height)
+    let minimum = max(14, shortest * 0.015)
+    let maximum = min(260, shortest * 0.24)
+    let maxArea = size.width * size.height * 0.08
+    let textRects = text.compactMap { visibleRect($0, in: bounds) }
+    let textIndex = RowIndex(textRects)
+    guard let sampler = AvatarBitmapSampler(image: image) else { return [] }
+
+    // Filter candidate square/circular contours that are not OCR text glyphs.
+    let rawSquares = contours.compactMap { visibleRect($0, in: bounds) }.filter { rect in
+      guard rect.width >= minimum, rect.height >= minimum,
+            rect.width <= maximum, rect.height <= maximum,
+            rect.width * rect.height <= maxArea,
+            (0.75...1.33).contains(rect.width / rect.height) else { return false }
+      return !textIndex.near(rect).contains { box in
+        let margin = max(1, box.height * 0.08)
+        let overlap = box.insetBy(dx: -margin, dy: -margin).intersection(rect)
+        return !overlap.isNull && overlap.width * overlap.height / (rect.width * rect.height) > 0.7
+      }
+    }.sorted { $0.width * $0.height > $1.width * $1.height }
+
+    var squares: [CGRect] = []
+    for rect in rawSquares {
+      if Task.isCancelled { return [] }
+      if squares.contains(where: { existing in
+        guard existing.width <= rect.width * 2.2, existing.height <= rect.height * 2.2 else { return false }
+        let overlap = existing.intersection(rect)
+        return !overlap.isNull && overlap.width * overlap.height / (rect.width * rect.height) > 0.72
+      }) { continue }
+      squares.append(rect)
+      if squares.count == 600 { break }
+    }
+
+    var results: [PrivacyRedactionCandidate] = []
+    var profiles: [AvatarVisualProfile] = []
+    profiles.reserveCapacity(squares.count)
+    for rect in squares {
+      try Task.checkCancellation()
+      profiles.append(sampler.profile(for: rect))
+    }
+
+    func nearbyTexts(beside rect: CGRect) -> [CGRect] {
+      let side = max(rect.width, rect.height)
+      let search = CGRect(x: 0, y: rect.minY - side * 0.35, width: size.width, height: rect.height + side * 0.7)
+      return textIndex.near(search).filter { box in
+        let rightGap = box.minX - rect.maxX
+        let leftGap = rect.minX - box.maxX
+        let adjacent = (0...(side * 1.65)).contains(rightGap) || (0...(side * 1.65)).contains(leftGap)
+        return adjacent && box.maxY >= rect.minY - side * 0.25 && box.minY <= rect.maxY + side * 0.45 &&
+          box.height <= side * 0.9 && box.width >= side * 0.35
+      }
+    }
+
+    // Signal 1: Human/face detections constrained to avatar sizes & snapped to avatar containers.
+    var matchedSquareIndices = Set<Int>()
+    for human in humans {
+      try Task.checkCancellation()
+      guard let rect = visibleRect(human.rect, in: bounds) else { continue }
+      let maxSide = max(rect.width, rect.height)
+      guard maxSide <= maximum, rect.width * rect.height <= maxArea else { continue }
+
+      // Prefer snapping to an enclosing square/circular avatar contour.
+      var bestContainerIndex: Int?
+      var bestContainerArea = CGFloat.infinity
+      for (index, square) in squares.enumerated() {
+        let overlap = square.intersection(rect)
+        guard !overlap.isNull else { continue }
+        let coverage = (overlap.width * overlap.height) / (rect.width * rect.height)
+        guard coverage >= 0.55,
+              max(square.width, square.height) <= maxSide * (human.isFace ? 2.8 : 1.9),
+              square.width * square.height < bestContainerArea else { continue }
+        bestContainerArea = square.width * square.height
+        bestContainerIndex = index
+      }
+
+      if let containerIndex = bestContainerIndex {
+        matchedSquareIndices.insert(containerIndex)
+        let container = squares[containerIndex]
+        let padding = max(container.width, container.height) * 0.06
+        results.append(.init(
+          rect: container.insetBy(dx: -padding, dy: -padding).integral.intersection(bounds),
+          confidence: max(0.86, human.confidence)
+        ))
+      } else if human.isFace && maxSide <= min(130, shortest * 0.16) {
+        // Without a detected container, only accept small faces that clearly sit
+        // inside a circular avatar or next to username/message text (excluding large article photos).
+        let avatarSide = min(maximum, maxSide * 1.55)
+        let expanded = CGRect(
+          x: rect.midX - avatarSide / 2, y: rect.midY - avatarSide / 2,
+          width: avatarSide, height: avatarSide
+        ).intersection(bounds)
+        let profile = sampler.profile(for: expanded)
+        let hasAdjacentText = !nearbyTexts(beside: expanded).isEmpty
+        let inEdgeRail = expanded.minY <= size.height * 0.18 ||
+          expanded.minX <= size.width * 0.18 || expanded.maxX >= size.width * 0.82
+        if profile.circularMaskScore >= 0.45 || hasAdjacentText || inEdgeRail {
+          results.append(.init(rect: expanded.integral, confidence: max(0.82, human.confidence)))
+        }
+      }
+    }
+
+    // Signal 2: Generalized visual + layout matching across arbitrary screenshots.
+    let textNeighbors = squares.map { nearbyTexts(beside: $0) }
+
+    // 2a. Standalone vertical lists (contacts, feed, comments, conversation lists without chat pane).
+    var verticalMatched = Set<Int>()
+    for anchorIdx in squares.indices where !textNeighbors[anchorIdx].isEmpty {
+      try Task.checkCancellation()
+      guard !verticalMatched.contains(anchorIdx) else { continue }
+      let anchor = squares[anchorIdx]
+      let side = max(anchor.width, anchor.height)
+      let column = squares.indices.filter { idx in
+        guard !textNeighbors[idx].isEmpty else { return false }
+        let other = squares[idx]
+        return abs(other.midX - anchor.midX) <= side * 0.28 &&
+          (0.76...1.32).contains(other.width / anchor.width) &&
+          (0.76...1.32).contains(other.height / anchor.height)
+      }.sorted { squares[$0].minY < squares[$1].minY }
+      guard column.count >= 2 else { continue }
+      // Ensure rows are vertically distinct.
+      var distinct: [Int] = []
+      for idx in column {
+        if let last = distinct.last, abs(squares[idx].midY - squares[last].midY) <= side * 0.85 { continue }
+        distinct.append(idx)
+      }
+      guard distinct.count >= 2 else { continue }
+      let avatarLikeCount = distinct.filter { idx in
+        let p = profiles[idx]
+        let hasMultiLine = textNeighbors[idx].count >= 2
+        return matchedSquareIndices.contains(idx) || p.isLikelyAvatar ||
+          (hasMultiLine && p.circularMaskScore >= 0.50 && p.borderConsistency >= 0.40)
+      }.count
+      guard avatarLikeCount * 2 >= distinct.count else { continue }
+      verticalMatched.formUnion(distinct)
+    }
+
+    // 2b. Horizontal avatar strips / member grids (group members, reaction rows, presence bars).
+    var horizontalMatched = Set<Int>()
+    for anchorIdx in squares.indices {
+      try Task.checkCancellation()
+      guard !horizontalMatched.contains(anchorIdx) else { continue }
+      let anchor = squares[anchorIdx]
+      let side = max(anchor.width, anchor.height)
+      let row = squares.indices.filter { idx in
+        let other = squares[idx]
+        return abs(other.midY - anchor.midY) <= side * 0.25 &&
+          (0.80...1.25).contains(other.width / anchor.width) &&
+          (0.80...1.25).contains(other.height / anchor.height)
+      }.sorted { squares[$0].minX < squares[$1].minX }
+      guard row.count >= 2 else { continue }
+      var cluster: [Int] = [row[0]]
+      var validClusters: [[Int]] = []
+      for idx in row.dropFirst() {
+        let prev = squares[cluster.last!]
+        let curr = squares[idx]
+        let gap = curr.minX - prev.maxX
+        if gap >= -side * 0.35 && gap <= side * 2.2 {
+          cluster.append(idx)
+        } else {
+          if cluster.count >= 2 { validClusters.append(cluster) }
+          cluster = [idx]
+        }
+      }
+      if cluster.count >= 2 { validClusters.append(cluster) }
+      for group in validClusters {
+        let richCount = group.filter { idx in
+          let p = profiles[idx]
+          return matchedSquareIndices.contains(idx) ||
+            (p.visualRichness >= 0.42 && p.borderConsistency >= 0.35) ||
+            (p.circularMaskScore >= 0.60 && p.visualRichness >= 0.26 && p.borderConsistency >= 0.40)
+        }.count
+        if richCount * 2 >= group.count && richCount >= 2 {
+          horizontalMatched.formUnion(group)
+        }
+      }
+    }
+
+    // 2c. Single message / profile card / comment card / corner navbar avatar.
+    var singleMatched = Set<Int>()
+    for idx in squares.indices {
+      let rect = squares[idx]
+      let profile = profiles[idx]
+      let texts = textNeighbors[idx]
+      if !texts.isEmpty {
+        let hasMultiLine = texts.count >= 2
+        if (profile.circularMaskScore >= 0.60 && (profile.visualRichness >= 0.32 || profile.colorfulness >= 0.32) &&
+            profile.borderConsistency >= 0.45) ||
+           (hasMultiLine && profile.visualRichness >= 0.50 && profile.borderConsistency >= 0.50) {
+          singleMatched.insert(idx)
+        }
+      } else {
+        // Isolated top-bar or side-rail circular user avatar.
+        let side = max(rect.width, rect.height)
+        let inHeaderOrCorner = rect.minY <= size.height * 0.18 ||
+          rect.minX <= size.width * 0.14 || rect.maxX >= size.width * 0.86
+        if inHeaderOrCorner && side >= 20 && side <= min(140, shortest * 0.16) &&
+            profile.circularMaskScore >= 0.68 && profile.visualRichness >= 0.40 && profile.borderConsistency >= 0.55 {
+          singleMatched.insert(idx)
+        }
+      }
+    }
+
+    let combinedIndices = verticalMatched.union(horizontalMatched).union(singleMatched)
+    for idx in combinedIndices where !matchedSquareIndices.contains(idx) {
+      let rect = squares[idx]
+      let padding = max(rect.width, rect.height) * 0.06
+      let confidence: Float = verticalMatched.contains(idx) || horizontalMatched.contains(idx) ? 0.85 : 0.78
+      results.append(.init(
+        rect: rect.insetBy(dx: -padding, dy: -padding).integral.intersection(bounds),
+        confidence: confidence
+      ))
+    }
+
+    return results
+  }
+
+  nonisolated static func mergeAvatarCandidates(_ candidates: [PrivacyRedactionCandidate],
+                                                size: CGSize) -> [PrivacyRedactionCandidate] {
+    let bounds = CGRect(origin: .zero, size: size)
+    let ordered = candidates.compactMap { candidate -> PrivacyRedactionCandidate? in
+      guard let rect = visibleRect(candidate.rect, in: bounds) else { return nil }
+      return PrivacyRedactionCandidate(rect: rect, confidence: candidate.confidence, isIncluded: candidate.isIncluded)
+    }.sorted {
+      if $0.confidence != $1.confidence { return $0.confidence > $1.confidence }
+      return $0.rect.width * $0.rect.height > $1.rect.width * $1.rect.height
+    }
+
+    var merged: [PrivacyRedactionCandidate] = []
+    for candidate in ordered {
+      let rect = candidate.rect
+      let area = rect.width * rect.height
+      if let index = merged.firstIndex(where: { existing in
+        let overlap = existing.rect.intersection(rect)
+        guard !overlap.isNull else { return false }
+        let overlapArea = overlap.width * overlap.height
+        let existingArea = existing.rect.width * existing.rect.height
+        let unionArea = area + existingArea - overlapArea
+        let iou = unionArea > 0 ? overlapArea / unionArea : 0
+        let containment = overlapArea / min(area, existingArea)
+        return iou >= 0.45 || containment >= 0.70
+      }) {
+        // Keep the better-covering box when two signals identify the same avatar.
+        if area > merged[index].rect.width * merged[index].rect.height &&
+            rect.width <= merged[index].rect.width * 1.6 &&
+            rect.height <= merged[index].rect.height * 1.6 {
+          merged[index].rect = rect
+        }
+      } else {
+        merged.append(candidate)
+      }
+    }
+    return merged.sorted {
+      $0.rect.minY == $1.rect.minY ? $0.rect.minX < $1.rect.minX : $0.rect.minY < $1.rect.minY
+    }
+  }
+
+  nonisolated struct RecognizedTextLine: Sendable {
+    let rect: CGRect
+    let nicknameRect: CGRect
+    let text: String
+  }
+
+  /// Strips trailing inline timestamps/badges (e.g. "Robin 10:30", "Alex · 2h") so only
+  /// the nickname portion is redacted when OCR merges them into a single line.
+  nonisolated static func nicknamePrefixRange(in text: String) -> Range<String.Index>? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let pattern = #"(?:\s*[·•|｜]\s*|\s+)(?:(?:上午|下午|晚上|凌晨|早上|昨天|前天|今天|星期[一二三四五六日天]|周[一二三四五六日天]|Yesterday|Today|Just\s+now)\b.*|\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}|\d+\s*(?:分钟前|小时前|天前|秒前|min|mins|hr|hrs|sec|m|h|d)\b.*)$"#
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    let ns = text as NSString
+    guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+          match.range.location > 0,
+          let cut = Range(NSRange(location: 0, length: match.range.location), in: text) else { return nil }
+    let prefix = text[cut].trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !prefix.isEmpty, let exact = text.range(of: prefix, range: cut) else { return nil }
+    return exact
+  }
+
+  nonisolated static func looksLikeNickname(_ raw: String) -> Bool {
+    let text: String
+    if let prefixRange = nicknamePrefixRange(in: raw) {
+      text = String(raw[prefixRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+    } else {
+      text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    guard !text.isEmpty, text.count <= 30 else { return false }
+    // Must contain at least one letter or CJK character.
+    guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return false }
+    let nonNicknameSet: Set<String> = [
+      "刚刚", "昨天", "前天", "今天", "在线", "离线", "已读", "未读", "发送", "回复", "转发",
+      "撤回了一条消息", "消息已发出", "正在输入", "置顶", "免打扰",
+      "just now", "yesterday", "today", "online", "offline", "typing", "typing...",
+      "delivered", "read", "sent", "reply", "forward", "pinned"
+    ]
+    if nonNicknameSet.contains(text.lowercased()) { return false }
+    // Exclude standalone timestamps/dates/relative times.
+    let timePattern = #"^(?:\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}月\d{1,2}日|\d+\s*(?:分钟前|小时前|天前|秒前|m|h|d|min|hr))$ "#
+    if let regex = try? NSRegularExpression(pattern: timePattern.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive]),
+       regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
+      return false
+    }
+    // Exclude long sentences / message bodies.
+    let words = text.split(whereSeparator: \.isWhitespace)
+    if words.count >= 5 { return false }
+    let hasSentencePunctuation = text.contains(where: { "。！？!?,，;；".contains($0) })
+    if hasSentencePunctuation && text.count > 10 { return false }
+    return true
+  }
+
+  nonisolated static func nicknameCandidates(
+    avatars: [CGRect],
+    textLines: [RecognizedTextLine],
+    contours: [CGRect],
+    size: CGSize
+  ) -> [PrivacyRedactionCandidate] {
+    guard !avatars.isEmpty, !textLines.isEmpty else { return [] }
+    let bounds = CGRect(origin: .zero, size: size)
+    let visibleContours = contours.compactMap { visibleRect($0, in: bounds) }
+    let contourIndex = RowIndex(visibleContours)
+    var results: [PrivacyRedactionCandidate] = []
+
+    for avatar in avatars {
+      let side = max(avatar.width, avatar.height)
+      guard side >= 12 else { continue }
+      let avatarCore = avatar.insetBy(dx: min(3, side * 0.1), dy: min(3, side * 0.1))
+
+      // Check both right-of-avatar (standard incoming / lists / cards) and left-of-avatar (outgoing).
+      var bestLine: RecognizedTextLine?
+      var bestScore = CGFloat.infinity
+
+      for line in textLines {
+        let rect = line.rect
+        guard rect.height >= side * 0.12, rect.height <= side * 0.78 else { continue }
+        guard rect.minY >= avatar.minY - side * 0.35,
+              rect.minY <= avatar.minY + side * 0.52,
+              rect.maxY <= avatar.maxY + side * 0.25 else { continue }
+        let rightGap = rect.minX - avatar.maxX
+        let leftGap = avatar.minX - rect.maxX
+        let gap: CGFloat
+        if (0...(side * 1.45)).contains(rightGap) {
+          gap = rightGap
+        } else if (0...(side * 1.45)).contains(leftGap) {
+          gap = leftGap
+        } else {
+          continue
+        }
+        guard looksLikeNickname(line.text) else { continue }
+
+        // Exclude text that sits inside a chat bubble beside the avatar (bubble does not contain the avatar).
+        let insideMessageBubble = contourIndex.near(rect).contains { bubble in
+          guard bubble.width >= rect.width + 6,
+                bubble.height >= rect.height + 6,
+                bubble.width <= size.width * 0.85,
+                bubble.height <= side * 5.0,
+                !bubble.intersects(avatarCore) else { return false }
+          let overlap = bubble.intersection(rect)
+          return !overlap.isNull && (overlap.width * overlap.height) / max(1, rect.width * rect.height) >= 0.85
+        }
+        if insideMessageBubble { continue }
+
+        // Prefer the topmost line aligned with the avatar top and closest horizontally.
+        let score = (rect.minY - avatar.minY) * 2.0 + gap * 0.25
+        if score < bestScore {
+          bestScore = score
+          bestLine = line
+        }
+      }
+
+      if let bestLine {
+        let target = bestLine.nicknameRect.insetBy(dx: -3, dy: -2).integral.intersection(bounds)
+        if !target.isEmpty && !target.isNull {
+          results.append(.init(rect: target, confidence: 0.86))
+        }
+      }
+    }
+    return results
   }
 
   nonisolated private struct AvatarRow {
