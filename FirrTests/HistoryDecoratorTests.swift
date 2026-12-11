@@ -147,6 +147,55 @@ class HistoryItemDecoratorTests: XCTestCase {
     XCTAssertEqual(itemDecorator.attributedTitle, nil)
   }
 
+  func testHighlightItalicKeepsEnglishItalic() {
+    Preferences[.highlightMatch] = .italic
+    let itemDecorator = historyItemDecorator("foo bar baz")
+    itemDecorator.highlight("random", [
+      range(from: 1, to: 2, in: itemDecorator),
+      range(from: 8, to: 10, in: itemDecorator)
+    ])
+    var expectedTitle = AttributedString("foo bar baz")
+    expectedTitle[expectedTitle.range(of: "oo")!].font = .italic(.body)()
+    expectedTitle[expectedTitle.range(of: "baz")!].font = .italic(.body)()
+    XCTAssertEqual(itemDecorator.attributedTitle, expectedTitle)
+  }
+
+  func testHighlightItalicUsesBoldForChineseMatches() {
+    Preferences[.highlightMatch] = .italic
+    let itemDecorator = historyItemDecorator("中文 2026 搜索测试")
+    itemDecorator.highlight("中文", [
+      range(from: 0, to: 9, in: itemDecorator)
+    ])
+    var expectedTitle = AttributedString("中文 2026 搜索测试")
+    expectedTitle[expectedTitle.range(of: "中文 2026 搜索")!].font = .bold(.body)()
+    XCTAssertEqual(itemDecorator.attributedTitle, expectedTitle)
+  }
+
+  func testHighlightItalicAppliesItalicOnlyToEnglishInMixedText() {
+    Preferences[.highlightMatch] = .italic
+    let itemDecorator = historyItemDecorator("使用 Swift 6.3 开发（Firr）")
+    itemDecorator.highlight("Swift", [
+      range(from: 0, to: itemDecorator.title.count - 1, in: itemDecorator)
+    ])
+    var expectedTitle = AttributedString("使用 Swift 6.3 开发（Firr）")
+    expectedTitle[expectedTitle.range(of: "使用 Swift 6.3 开发（Firr）")!].font = .bold(.body)()
+    expectedTitle[expectedTitle.range(of: "Swift 6.3")!].font = .italic(.body)()
+    expectedTitle[expectedTitle.range(of: "Firr")!].font = .italic(.body)()
+    XCTAssertEqual(itemDecorator.attributedTitle, expectedTitle)
+  }
+
+  func testHighlightItalicSplitsAdjacentChineseAndEnglish() {
+    Preferences[.highlightMatch] = .italic
+    let itemDecorator = historyItemDecorator("产品培训.txt")
+    itemDecorator.highlight("产品培训.txt", [
+      range(from: 0, to: itemDecorator.title.count - 1, in: itemDecorator)
+    ])
+    var expectedTitle = AttributedString("产品培训.txt")
+    expectedTitle[expectedTitle.range(of: "产品培训")!].font = .bold(.body)()
+    expectedTitle[expectedTitle.range(of: ".txt")!].font = .italic(.body)()
+    XCTAssertEqual(itemDecorator.attributedTitle, expectedTitle)
+  }
+
   private func historyItemDecorator(
     _ value: String?,
     application: String? = "com.apple.finder"

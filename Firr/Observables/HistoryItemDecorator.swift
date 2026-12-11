@@ -239,7 +239,7 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
         case .bold:
           attributedString[lowerBound..<upperBound].font = .bold(.body)()
         case .italic:
-          attributedString[lowerBound..<upperBound].font = .italic(.body)()
+          Self.applyItalicHighlight(to: &attributedString, in: lowerBound..<upperBound)
         case .underline:
           attributedString[lowerBound..<upperBound].underlineStyle = .single
         default:
@@ -250,6 +250,86 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
     }
 
     attributedTitle = attributedString
+  }
+
+  private static func applyItalicHighlight(
+    to attributedString: inout AttributedString,
+    in range: Range<AttributedString.Index>
+  ) {
+    guard range.lowerBound < range.upperBound else { return }
+
+    let characters = attributedString.characters
+    if characters[range].allSatisfy(isASCIICharacter) {
+      attributedString[range].font = .italic(.body)()
+      return
+    }
+
+    let englishRuns = englishItalicRuns(in: characters, within: range)
+    attributedString[range].font = .bold(.body)()
+    for run in englishRuns {
+      attributedString[run].font = .italic(.body)()
+    }
+  }
+
+  private static func englishItalicRuns(
+    in characters: AttributedString.CharacterView,
+    within range: Range<AttributedString.Index>
+  ) -> [Range<AttributedString.Index>] {
+    var runs: [Range<AttributedString.Index>] = []
+    var cursor = range.lowerBound
+
+    while cursor < range.upperBound {
+      guard isASCIICharacter(characters[cursor]) else {
+        cursor = characters.index(after: cursor)
+        continue
+      }
+
+      let runStart = cursor
+      var hasEnglishLetter = false
+      while cursor < range.upperBound, isASCIICharacter(characters[cursor]) {
+        if isEnglishLetter(characters[cursor]) {
+          hasEnglishLetter = true
+        }
+        cursor = characters.index(after: cursor)
+      }
+
+      if hasEnglishLetter, let trimmed = trimmedNonWhitespaceRange(in: characters, from: runStart, to: cursor) {
+        runs.append(trimmed)
+      }
+    }
+
+    return runs
+  }
+
+  private static func trimmedNonWhitespaceRange(
+    in characters: AttributedString.CharacterView,
+    from start: AttributedString.Index,
+    to end: AttributedString.Index
+  ) -> Range<AttributedString.Index>? {
+    var trimmedStart = start
+    while trimmedStart < end, characters[trimmedStart].isWhitespace {
+      trimmedStart = characters.index(after: trimmedStart)
+    }
+
+    var trimmedEnd = end
+    while trimmedEnd > trimmedStart {
+      let previous = characters.index(before: trimmedEnd)
+      guard characters[previous].isWhitespace else { break }
+      trimmedEnd = previous
+    }
+
+    return trimmedStart < trimmedEnd ? trimmedStart..<trimmedEnd : nil
+  }
+
+  private static func isASCIICharacter(_ character: Character) -> Bool {
+    character.unicodeScalars.allSatisfy(\.isASCII)
+  }
+
+  private static func isEnglishLetter(_ character: Character) -> Bool {
+    guard let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1 else {
+      return false
+    }
+    return (scalar >= "A" && scalar <= "Z") || (scalar >= "a" && scalar <= "z")
   }
 
   private func synchronizeItemPin() {
