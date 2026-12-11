@@ -1429,7 +1429,7 @@ en,
 			outputPaths = ("$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/FirrSettings.app", );
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nFIRR_SETTINGS_APP=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/FirrSettings.app\"\nmkdir -p \"$FIRR_SETTINGS_APP/Contents/MacOS\" \"$FIRR_SETTINGS_APP/Contents/Resources\"\ncp -f \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\n# This copy precedes Xcode's Strip phase, so apply its deployment controls here.\nif [ \"${DEPLOYMENT_POSTPROCESSING:-NO}\" = YES ] && [ \"${STRIP_INSTALLED_PRODUCT:-NO}\" = YES ]; then\n  /usr/bin/xcrun strip -x \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\nfi\n# App Intents, asset catalogs, sound effects, icons, and history-popup-only strings belong to the parent.\n/usr/bin/rsync -a --delete --exclude=Metadata.appintents --exclude=Assets.car --exclude='*.caf' --exclude='*.momd' --exclude='*.icns' --exclude=PreviewItemView.strings \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\" \"$FIRR_SETTINGS_APP/Contents/Resources/\"\ncat > \"$FIRR_SETTINGS_APP/Contents/Info.plist\" <<PLIST\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>FirrSettingsWorker</string>\n<key>CFBundleIdentifier</key><string>${PRODUCT_BUNDLE_IDENTIFIER}.SettingsWorker</string>\n<key>CFBundleName</key><string>Firr</string><key>CFBundleDisplayName</key><string>Firr</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleVersion</key><string>${CURRENT_PROJECT_VERSION:-30}</string>\n<key>CFBundleShortVersionString</key><string>${MARKETING_VERSION:-1.2.9}</string>\n<key>CFBundleDevelopmentRegion</key><string>en</string>\n<key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>\n<key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string>\n</dict></plist>\nPLIST\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = YES ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"${SRCROOT}/Firr/Modules/SettingsProcess/SettingsWorker.entitlements\" \"$FIRR_SETTINGS_APP\"\nfi\n";
+			shellScript = "set -eu\nFIRR_SETTINGS_APP=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/FirrSettings.app\"\nmkdir -p \"$FIRR_SETTINGS_APP/Contents/MacOS\" \"$FIRR_SETTINGS_APP/Contents/Resources\"\ncp -f \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\n# This copy precedes Xcode's Strip phase, so apply its deployment controls here.\nif [ \"${DEPLOYMENT_POSTPROCESSING:-NO}\" = YES ] && [ \"${STRIP_INSTALLED_PRODUCT:-NO}\" = YES ]; then\n  /usr/bin/xcrun strip -x \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\nfi\n# App Intents, asset catalogs, sound effects, icons, and history-popup-only strings belong to the parent.\n/usr/bin/rsync -a --delete --exclude=Metadata.appintents --exclude=Assets.car --exclude='*.caf' --exclude='*.momd' --exclude='*.icns' --exclude=PreviewItemView.strings \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\" \"$FIRR_SETTINGS_APP/Contents/Resources/\"\ncat > \"$FIRR_SETTINGS_APP/Contents/Info.plist\" <<PLIST\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>FirrSettingsWorker</string>\n<key>CFBundleIdentifier</key><string>${PRODUCT_BUNDLE_IDENTIFIER}.SettingsWorker</string>\n<key>CFBundleName</key><string>Firr</string><key>CFBundleDisplayName</key><string>Firr</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleVersion</key><string>${CURRENT_PROJECT_VERSION:-31}</string>\n<key>CFBundleShortVersionString</key><string>${MARKETING_VERSION:-1.2.10}</string>\n<key>CFBundleDevelopmentRegion</key><string>en</string>\n<key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>\n<key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string>\n</dict></plist>\nPLIST\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = YES ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"${SRCROOT}/Firr/Modules/SettingsProcess/SettingsWorker.entitlements\" \"$FIRR_SETTINGS_APP\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -2335,7 +2335,7 @@ en,
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = DU728CVQA2;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -2350,7 +2350,7 @@ en,
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.9;
+				MARKETING_VERSION = 1.2.10;
 				PRODUCT_BUNDLE_IDENTIFIER = com.thekarchan.Firr;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -2370,7 +2370,7 @@ en,
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = DU728CVQA2;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -2385,7 +2385,7 @@ en,
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.9;
+				MARKETING_VERSION = 1.2.10;
 				PRODUCT_BUNDLE_IDENTIFIER = com.thekarchan.Firr;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

@@ -811,6 +811,70 @@ extension NativeApplicationTests {
     #expect(!PrivacyRedactionDetector.looksLikeNickname("We can send the draft over after the meeting."))
   }
 
+  @Test func conversationPreviewSenderPrefixesAndMentionsAreNames() {
+    func sender(_ text: String) -> String? {
+      PrivacyRedactionDetector.senderPrefixRange(in: text).map { String(text[$0]) }
+    }
+    #expect(sender("[9]林：不准就对了") == "[9]林")
+    #expect(sender("[20]雪莉-客服-售后：请稍等") == "[20]雪莉-客服-售后")
+    #expect(sender("20］雪莉-客服-售后：请稍等") == "20］雪莉-客服-售后")
+    #expect(sender("香氛生产厂家ally：财叔坐车回来") == "香氛生产厂家ally")
+    #expect(sender("薇薇: 今天用muse把社媒串联了") == "薇薇")
+    #expect(sender("Robin: see you") == "Robin")
+    for text in ["17:48", "这就不清楚了。这个人是专业做这个的", "时间：明天下午", "https://example.com",
+                 "Re: weekly sync", "可", "[9]：空"] {
+      #expect(sender(text) == nil, "\(text)")
+    }
+    let text = "[9]王志豪: @锦铭 ok ＠麦声鑫-方案8部 alice@example.com"
+    #expect(PrivacyRedactionDetector.mentionRanges(in: text).map { String(text[$0]) } == ["@锦铭", "＠麦声鑫-方案8部"])
+  }
+
+  @Test func conversationListRedactsPreviewSendersAndRecoversMissedRows() {
+    // Geometry from a WeChat conversation list: avatar 42 px, rows every 65 px.
+    let size = CGSize(width: 401, height: 650)
+    typealias Line = PrivacyRedactionDetector.RecognizedTextLine
+    func line(_ text: String, x: CGFloat = 62, y: CGFloat, width: CGFloat, height: CGFloat = 16) -> Line {
+      let rect = CGRect(x: x, y: y, width: width, height: height)
+      func part(_ range: Range<String.Index>?) -> CGRect? {
+        range.map { PrivacyRedactionDetector.proportionalRect(text: text, range: $0, in: rect) }
+      }
+      return Line(rect: rect, nicknameRect: rect, text: text,
+                  senderRect: part(PrivacyRedactionDetector.senderPrefixRange(in: text)),
+                  mentionRects: PrivacyRedactionDetector.mentionRanges(in: text).compactMap(part))
+    }
+    let tops: [CGFloat] = [128, 193, 258, 323, 388, 453]
+    let titles = ["[工作]售后沟通", "[其它]珠江壹城接驳车", "[工作]主销一家亲", "Jant Early", "运营群", "亢世贝"]
+    let previews = ["[20]雪莉-客服-售后：请稍等", "香氛生产厂家ally：财叔坐车回来", "[11]赖惠聪：@麦声鑫 方案",
+                    "薇薇：今天用muse把社媒串联了", "[9]王志豪: @锦铭 收到请回复一下谢谢大家好的", "亢世贝可：现在倒这个也差不多"]
+    var lines: [Line] = []
+    for (index, top) in tops.enumerated() {
+      lines.append(line(titles[index], y: top + 5, width: 120, height: 18))
+      lines.append(line(previews[index], y: top + 28, width: 250))
+      lines.append(line("17:4\(index)", x: 309, y: top + 8, width: 30, height: 10))
+    }
+    let avatarRects = tops.map { CGRect(x: 15, y: $0, width: 42, height: 42) }
+    // Rows 0 and 3 (group grid / photo) were missed by the avatar detector.
+    let detected = avatarRects.enumerated().filter { ![0, 3].contains($0.offset) }.map(\.element)
+    let recovered = PrivacyRedactionDetector.listRowAvatars(avatars: detected, textLines: lines,
+      contours: avatarRects, size: size)
+    #expect(recovered.count == 2)
+    for index in [0, 3] { #expect(recovered.contains { $0.contains(avatarRects[index].insetBy(dx: 2, dy: 2)) }) }
+
+    let names = PrivacyRedactionDetector.nicknameCandidates(avatars: detected + recovered, textLines: lines,
+      contours: avatarRects, size: size)
+    for (index, top) in tops.enumerated() {
+      // Title and preview sender are covered; times stay visible.
+      #expect(names.contains { $0.rect.intersects(CGRect(x: 70, y: top + 8, width: 20, height: 10)) })
+      #expect(names.contains { $0.rect.contains(CGPoint(x: 66, y: top + 36)) }, "sender row \(index)")
+      #expect(!names.contains { $0.rect.intersects(CGRect(x: 309, y: top + 8, width: 30, height: 10)) })
+      // The message tail after the sender is never covered.
+      #expect(!names.contains { $0.rect.contains(CGPoint(x: 300, y: top + 36)) }, "message row \(index)")
+    }
+    // @mentions in previews are covered.
+    #expect(names.filter { abs($0.rect.midY - (tops[4] + 36)) < 6 }.count == 2)
+    #expect(names.filter { abs($0.rect.midY - (tops[2] + 36)) < 6 }.count == 2)
+  }
+
   private func checker() throws -> CGImage {
     let context = try #require(CGContext(data: nil, width: 240, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

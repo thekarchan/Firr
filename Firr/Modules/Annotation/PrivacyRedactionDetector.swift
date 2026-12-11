@@ -146,13 +146,20 @@ actor PrivacyRedactionDetector {
           let fullRect = rect.offsetBy(dx: 0, dy: area.minY)
           let candidate = observation.topCandidates(1).first
           let content = candidate?.string ?? ""
-          var nicknameRect = fullRect
-          if let candidate, let prefixRange = Self.nicknamePrefixRange(in: content),
-             let subBox = try? candidate.boundingBox(for: prefixRange)?.boundingBox,
-             subBox.width > 0, subBox.height > 0 {
-            nicknameRect = Self.pixelRect(subBox, size: stripSize).offsetBy(dx: 0, dy: area.minY)
+          guard let candidate else { return RecognizedTextLine(rect: fullRect, nicknameRect: fullRect, text: content) }
+          // Vision often returns the whole-line box for CJK substrings. Fall back
+          // to a glyph-width estimate so a prefix never covers the message body.
+          func subRect(_ range: Range<String.Index>) -> CGRect {
+            if let box = try? candidate.boundingBox(for: range)?.boundingBox, box.width > 0, box.height > 0 {
+              let mapped = Self.pixelRect(box, size: stripSize).offsetBy(dx: 0, dy: area.minY)
+              if mapped.width < fullRect.width * 0.94 { return mapped }
+            }
+            return Self.proportionalRect(text: content, range: range, in: fullRect)
           }
-          return RecognizedTextLine(rect: fullRect, nicknameRect: nicknameRect, text: content)
+          let nicknameRect = Self.nicknamePrefixRange(in: content).map(subRect) ?? fullRect
+          return RecognizedTextLine(rect: fullRect, nicknameRect: nicknameRect, text: content,
+            senderRect: Self.senderPrefixRange(in: content).map(subRect),
+            mentionRects: Self.mentionRanges(in: content).map(subRect))
         }
       }
     }
@@ -164,7 +171,14 @@ actor PrivacyRedactionDetector {
     let universalMatches = try Self.universalAvatarCandidates(
       image: image, contours: contours, text: textBoxes, humans: humanDetections, size: size
     )
-    let avatars = Self.mergeAvatarCandidates(chatMatches + universalMatches, size: size)
+    var avatars = Self.mergeAvatarCandidates(chatMatches + universalMatches, size: size)
+    // Conversation lists: a row with the same title/preview layout as confirmed
+    // rows also has an avatar, even when its image (e.g. a group grid) was missed.
+    let listRows = Self.listRowAvatars(avatars: avatars.map(\.rect), textLines: textLines,
+                                       contours: contours, size: size)
+    if !listRows.isEmpty {
+      avatars = Self.mergeAvatarCandidates(avatars + listRows.map { .init(rect: $0, confidence: 0.82) }, size: size)
+    }
     let nicknames = Self.nicknameCandidates(
       avatars: avatars.map(\.rect), textLines: textLines, contours: contours, size: size
     )
@@ -1195,6 +1209,155 @@ actor PrivacyRedactionDetector {
     let rect: CGRect
     let nicknameRect: CGRect
     let text: String
+    /// Sender name before the colon in a list preview, e.g. "[9]林：…".
+    var senderRect: CGRect? = nil
+    /// `@name` mentions inside the line.
+    var mentionRects: [CGRect] = []
+  }
+
+  /// Estimates a substring's box from relative glyph widths when Vision cannot
+  /// isolate it. CJK and full-width glyphs are about twice as wide as Latin ones.
+  nonisolated static func proportionalRect(text: String, range: Range<String.Index>, in rect: CGRect) -> CGRect {
+    func weight(_ character: Character) -> CGFloat {
+      if character.isWhitespace { return 0.3 }
+      guard let scalar = character.unicodeScalars.first else { return 1 }
+      if scalar.value >= 0x2E80 { return 1 }
+      return character.isLetter || character.isNumber ? 0.56 : 0.36
+    }
+    let total = text.reduce(CGFloat(0)) { $0 + weight($1) }
+    guard total > 0 else { return rect }
+    let before = text[text.startIndex..<range.lowerBound].reduce(CGFloat(0)) { $0 + weight($1) }
+    let inside = text[range].reduce(CGFloat(0)) { $0 + weight($1) }
+    // Estimates are imprecise; a little slack keeps the last glyph covered.
+    let slack = rect.height * 0.25
+    let minX = max(rect.minX, rect.minX + rect.width * before / total - slack)
+    let maxX = min(rect.maxX, rect.minX + rect.width * (before + inside) / total + slack)
+    return CGRect(x: minX, y: rect.minY, width: max(1, maxX - minX), height: rect.height)
+  }
+
+  private static let senderPrefixExpression = try? NSRegularExpression(
+    pattern: #"^\s*((?:[\[【［(（]?\s*\d{1,4}\s*条?\s*[\]】］)）]\s*)?[^\s:：@＠][^:：]{0,29}?)\s*[:：](?!//)(?=\s*\S)"#)
+  private static let unreadCountExpression = try? NSRegularExpression(
+    pattern: #"^[\[【［(（]?\s*\d{1,4}\s*条?\s*[\]】］)）]\s*"#)
+  private static let mentionExpression = try? NSRegularExpression(
+    pattern: #"(?<![A-Za-z0-9._%+-])[@＠][^\s@＠:：,，。!！?？;；、)）\]】]{1,24}"#)
+  private static let nonSenderLabels: Set<String> = [
+    "时间", "日期", "地址", "地点", "电话", "手机", "备注", "注意", "提示", "链接", "价格", "金额",
+    "原因", "结论", "答案", "问题", "主题", "标题", "说明", "状态", "结果", "网址", "邮箱",
+    "note", "tip", "time", "date", "re", "fw", "fwd", "http", "https", "price", "address",
+    "phone", "email", "subject", "status", "todo", "warning", "error"
+  ]
+
+  /// Range of a conversation-list sender, e.g. "[20]雪莉-客服-售后" in
+  /// "[20]雪莉-客服-售后：请稍等". The unread count prefix is included.
+  nonisolated static func senderPrefixRange(in text: String) -> Range<String.Index>? {
+    let ns = text as NSString
+    guard let match = senderPrefixExpression?.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+          let range = Range(match.range(at: 1), in: text) else { return nil }
+    let value = String(text[range])
+    let valueNS = value as NSString
+    let name = (unreadCountExpression?.stringByReplacingMatches(in: value, range: NSRange(location: 0, length: valueNS.length),
+      withTemplate: "") ?? value).trimmingCharacters(in: .whitespaces)
+    guard !name.isEmpty, name.count <= 24,
+          name.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }),
+          !nonSenderLabels.contains(name.lowercased()) else { return nil }
+    return range
+  }
+
+  nonisolated static func mentionRanges(in text: String) -> [Range<String.Index>] {
+    let ns = text as NSString
+    return (mentionExpression?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [])
+      .compactMap { Range($0.range, in: text) }
+  }
+
+  /// Completes a conversation list column. Confirmed rows (avatar, title, and an
+  /// aligned preview line) establish the avatar column and text inset. Any other
+  /// title/preview pair at that inset gets the matching avatar region.
+  nonisolated static func listRowAvatars(avatars: [CGRect], textLines: [RecognizedTextLine],
+                                         contours: [CGRect], size: CGSize) -> [CGRect] {
+    let bounds = CGRect(origin: .zero, size: size)
+    func median(_ values: [CGFloat]) -> CGFloat {
+      let sorted = values.sorted()
+      return sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+    }
+    func isTextLine(_ rect: CGRect, side: CGFloat) -> Bool {
+      (side * 0.15...side * 0.62).contains(rect.height)
+    }
+    func preview(below title: CGRect, side: CGFloat, in lines: [RecognizedTextLine]) -> RecognizedTextLine? {
+      lines.first { line in
+        line.rect != title && isTextLine(line.rect, side: side) &&
+          abs(line.rect.minX - title.minX) <= side * 0.3 &&
+          (-side * 0.1...side * 0.45).contains(line.rect.minY - title.maxY)
+      }
+    }
+    struct Anchor { let avatar: CGRect; let title: CGRect }
+    var anchors: [Anchor] = []
+    for avatar in avatars {
+      let side = max(avatar.width, avatar.height)
+      guard side >= 16 else { continue }
+      let titles = textLines.filter { line in
+        isTextLine(line.rect, side: side) && line.senderRect == nil &&
+          (0...side * 1.0).contains(line.rect.minX - avatar.maxX) &&
+          abs(line.rect.minY - avatar.minY) <= side * 0.35
+      }.sorted { $0.rect.minY < $1.rect.minY }
+      if let title = titles.first(where: { preview(below: $0.rect, side: side, in: textLines) != nil }) {
+        anchors.append(.init(avatar: avatar, title: title.rect))
+      }
+    }
+    var added: [CGRect] = []
+    var used = Set<Int>()
+    for (index, anchor) in anchors.enumerated() where !used.contains(index) {
+      let side = max(anchor.avatar.width, anchor.avatar.height)
+      let memberIndices = anchors.indices.filter { other in
+        let candidate = anchors[other]
+        return abs(candidate.avatar.midX - anchor.avatar.midX) <= side * 0.25 &&
+          (0.8...1.25).contains(max(candidate.avatar.width, candidate.avatar.height) / side) &&
+          abs(candidate.title.minX - anchor.title.minX) <= side * 0.3
+      }
+      used.formUnion(memberIndices)
+      let members = memberIndices.map { anchors[$0] }
+      guard members.count >= 2 else { continue }
+      let columnSide = median(members.map { max($0.avatar.width, $0.avatar.height) })
+      let columnMidX = median(members.map(\.avatar.midX))
+      let textX = median(members.map(\.title.minX))
+      let offsetY = median(members.map { $0.avatar.minY - $0.title.minY })
+      let tops = members.map(\.avatar.minY).sorted()
+      let gaps = zip(tops, tops.dropFirst()).map { $1 - $0 }.filter { $0 >= columnSide * 1.1 }
+      let pitch = gaps.isEmpty ? columnSide * 1.55 : (gaps.min() ?? columnSide * 1.55)
+      let reach = (tops[0] - pitch * 2.2)...(tops[tops.count - 1] + pitch * 2.2)
+      // Every avatar already in this column, including ones without an anchor row.
+      var rows = avatars.filter {
+        abs($0.midX - columnMidX) <= columnSide * 0.3 &&
+          (0.7...1.35).contains(max($0.width, $0.height) / columnSide)
+      }
+      func isCovered(_ line: CGRect) -> Bool {
+        rows.contains { line.minY >= $0.minY - columnSide * 0.35 && line.minY <= $0.maxY + columnSide * 0.25 }
+      }
+      let lines = textLines.filter {
+        abs($0.rect.minX - textX) <= columnSide * 0.35 && isTextLine($0.rect, side: columnSide)
+      }.sorted { $0.rect.minY < $1.rect.minY }
+      for title in lines where title.senderRect == nil && !isCovered(title.rect) && looksLikeNickname(title.text) {
+        guard preview(below: title.rect, side: columnSide, in: lines) != nil else { continue }
+        let expected = CGRect(x: columnMidX - columnSide / 2, y: title.rect.minY + offsetY,
+                              width: columnSide, height: columnSide)
+        let contour = contours.filter { rect in
+          abs(rect.midX - columnMidX) <= columnSide * 0.3 &&
+            (0.72...1.35).contains(rect.width / columnSide) && (0.72...1.35).contains(rect.height / columnSide) &&
+            abs(rect.minY - expected.minY) <= columnSide * 0.4
+        }.min { abs($0.minY - expected.minY) < abs($1.minY - expected.minY) }
+        let rect: CGRect
+        if let contour {
+          rect = contour
+        } else if reach.contains(expected.minY) {
+          rect = expected
+        } else { continue }
+        let visible = rect.intersection(bounds)
+        guard !visible.isNull, visible.width >= columnSide * 0.35, visible.height >= columnSide * 0.35 else { continue }
+        rows.append(visible)
+        added.append(visible)
+      }
+    }
+    return added
   }
 
   /// Strips trailing inline timestamps/badges (e.g. "Robin 10:30", "Alex · 2h") so only
@@ -1267,6 +1430,8 @@ actor PrivacyRedactionDetector {
 
       for line in textLines {
         let rect = line.rect
+        // A "sender: message" preview is handled below; it is never the title.
+        guard line.senderRect == nil else { continue }
         guard rect.height >= side * 0.12, rect.height <= side * 0.78 else { continue }
         guard rect.minY >= avatar.minY - side * 0.35,
               rect.minY <= avatar.minY + side * 0.52,
@@ -1307,6 +1472,31 @@ actor PrivacyRedactionDetector {
         let target = bestLine.nicknameRect.insetBy(dx: -3, dy: -2).integral.intersection(bounds)
         if !target.isEmpty && !target.isNull {
           results.append(.init(rect: target, confidence: 0.86))
+        }
+      }
+
+      // Preview / secondary lines in the same row: the sender before the colon
+      // ("[9]林：…") and any @mentions are names too; the message stays visible.
+      for line in textLines where line.senderRect != nil || !line.mentionRects.isEmpty {
+        let rect = line.rect
+        guard rect.height >= side * 0.12, rect.height <= side * 0.78,
+              rect.minY >= avatar.minY - side * 0.35, rect.minY <= avatar.maxY,
+              rect.maxY <= avatar.maxY + side * 0.4 else { continue }
+        let rightGap = rect.minX - avatar.maxX, leftGap = avatar.minX - rect.maxX
+        guard (0...(side * 1.45)).contains(rightGap) || (0...(side * 1.45)).contains(leftGap) else { continue }
+        if let bestLine, abs(rect.minX - bestLine.rect.minX) > side * 0.35,
+           abs(rect.maxX - bestLine.rect.maxX) > side * 0.35 { continue }
+        let insideMessageBubble = contourIndex.near(rect).contains { bubble in
+          guard bubble.width >= rect.width + 6, bubble.height >= rect.height + 6,
+                bubble.width <= size.width * 0.85, bubble.height <= side * 5.0,
+                !bubble.intersects(avatarCore) else { return false }
+          let overlap = bubble.intersection(rect)
+          return !overlap.isNull && (overlap.width * overlap.height) / max(1, rect.width * rect.height) >= 0.85
+        }
+        if insideMessageBubble { continue }
+        for part in [line.senderRect].compactMap({ $0 }) + line.mentionRects {
+          let target = part.insetBy(dx: -3, dy: -2).integral.intersection(bounds)
+          if !target.isEmpty && !target.isNull { results.append(.init(rect: target, confidence: 0.84)) }
         }
       }
     }
