@@ -182,7 +182,10 @@ actor PrivacyRedactionDetector {
     let nicknames = Self.nicknameCandidates(
       avatars: avatars.map(\.rect), textLines: textLines, contours: contours, size: size
     )
-    return Self.mergeAvatarCandidates(avatars + nicknames, size: size)
+    let compactRows = Self.compactListRowCandidates(
+      avatars: avatars.map(\.rect), textLines: textLines, contours: contours, size: size
+    )
+    return Self.mergeAvatarCandidates(avatars + nicknames + compactRows, size: size)
   }
 
   nonisolated static func pixelRect(_ normalized: CGRect, size: CGSize) -> CGRect {
@@ -1241,6 +1244,7 @@ actor PrivacyRedactionDetector {
     pattern: #"^[\[【［(（]?\s*\d{1,4}\s*条?\s*[\]】］)）]\s*"#)
   private static let mentionExpression = try? NSRegularExpression(
     pattern: #"(?<![A-Za-z0-9._%+-])[@＠][^\s@＠:：,，。!！?？;；、)）\]】]{1,24}"#)
+  private static let clockTimeExpression = try? NSRegularExpression(pattern: #"^(?:[01]?\d|2[0-3])[:：][0-5]\d$"#)
   private static let nonSenderLabels: Set<String> = [
     "时间", "日期", "地址", "地点", "电话", "手机", "备注", "注意", "提示", "链接", "价格", "金额",
     "原因", "结论", "答案", "问题", "主题", "标题", "说明", "状态", "结果", "网址", "邮箱",
@@ -1358,6 +1362,90 @@ actor PrivacyRedactionDetector {
       }
     }
     return added
+  }
+
+  /// A title-only row can have a short group thumbnail that never forms a square contour.
+  /// Established avatar and timestamp columns locate the thumbnail even when OCR merges it with the title.
+  nonisolated static func compactListRowCandidates(avatars: [CGRect], textLines: [RecognizedTextLine],
+                                                    contours: [CGRect], size: CGSize) -> [PrivacyRedactionCandidate] {
+    struct Anchor {
+      let avatar: CGRect
+      let timeIndex: Int
+      var side: CGFloat { max(avatar.width, avatar.height) }
+    }
+    let times = textLines.compactMap { line -> CGRect? in
+      let text = line.text.trimmingCharacters(in: .whitespaces)
+      let range = NSRange(text.startIndex..<text.endIndex, in: text)
+      return clockTimeExpression?.firstMatch(in: text, range: range) != nil ? line.rect : nil
+    }
+    guard times.count >= 4 else { return [] }
+
+    let anchors = avatars.compactMap { avatar -> Anchor? in
+      let side = max(avatar.width, avatar.height)
+      guard side >= 16, (0.8...1.25).contains(avatar.width / avatar.height) else { return nil }
+      return times.indices.first { index in
+        let time = times[index]
+        return (side * 2.5...side * 9).contains(time.minX - avatar.maxX) &&
+          (side * 0.12...side * 0.42).contains(time.height) &&
+          (-side * 0.15...side * 0.4).contains(time.midY - avatar.minY)
+      }.map { Anchor(avatar: avatar, timeIndex: $0) }
+    }
+    let bounds = CGRect(origin: .zero, size: size)
+    let contourIndex = RowIndex(contours.compactMap { visibleRect($0, in: bounds) })
+    var groupedAnchors = Set<Int>()
+    var recoveredTimes = Set<Int>()
+    var results: [PrivacyRedactionCandidate] = []
+    for (index, anchor) in anchors.enumerated() where !groupedAnchors.contains(index) {
+      let side = anchor.side
+      let timeX = times[anchor.timeIndex].midX
+      func sameTimeColumn(_ time: CGRect) -> Bool { abs(time.midX - timeX) <= side * 0.2 }
+      let peerIndices = anchors.indices.filter { index in
+        let peer = anchors[index]
+        return abs(peer.avatar.midX - anchor.avatar.midX) <= side * 0.2 &&
+          (0.8...1.25).contains(peer.side / side) && sameTimeColumn(times[peer.timeIndex])
+      }
+      let peers = peerIndices.map { anchors[$0] }
+      let rows = Set(peers.map(\.timeIndex)).map { times[$0] }.sorted { $0.midY < $1.midY }
+      guard rows.count >= 3 else { continue }
+      let gaps = zip(rows, rows.dropFirst()).map { $1.midY - $0.midY }
+        .filter { (side * 1.15...side * 2.4).contains($0) }.sorted()
+      guard gaps.count >= 2 else { continue }
+      let pitch = gaps[gaps.count / 2]
+      let rowTolerance = side * 0.15
+      guard gaps.filter({ abs($0 - pitch) <= rowTolerance }).count >= 2 else { continue }
+      groupedAnchors.formUnion(peerIndices)
+      let offsets = peers.map { times[$0.timeIndex].midY - $0.avatar.minY }.sorted()
+
+      for (timeIndex, time) in times.enumerated() where sameTimeColumn(time) && !recoveredTimes.contains(timeIndex) {
+        guard let adjacent = rows.min(by: { abs($0.midY - time.midY) < abs($1.midY - time.midY) }),
+              abs(abs(adjacent.midY - time.midY) - pitch) <= rowTolerance else { continue }
+        let slot = CGRect(x: anchor.avatar.midX - side / 2, y: time.midY - offsets[offsets.count / 2],
+                          width: side, height: side).intersection(bounds)
+        let evidenceArea = slot.insetBy(dx: -side * 0.1, dy: -side * 0.1)
+        let thumbnail = contourIndex.near(slot).reduce(CGRect.null) { union, rect in
+          guard evidenceArea.contains(rect), rect.width >= side * 0.12, rect.height >= side * 0.13,
+                rect.height <= side * 0.78, rect.minY <= time.midY, rect.maxY >= time.minY else { return union }
+          return union.union(rect)
+        }
+        guard thumbnail.width >= side * 0.48 else { continue }
+
+        let title = textLines.first { line in
+          let rect = line.rect
+          return line.senderRect == nil && (side * 0.13...side * 0.62).contains(rect.height) &&
+            abs(rect.midY - time.midY) <= side * 0.2 &&
+            (slot.minX...slot.maxX + side * 0.55).contains(rect.minX) &&
+            rect.maxX >= slot.maxX + side * 0.15 && rect.maxX < time.minX && looksLikeNickname(line.text)
+        }
+        guard let title else { continue }
+        let name = title.nicknameRect.insetBy(dx: -3, dy: -2).integral.intersection(
+          CGRect(x: slot.maxX - 2, y: 0, width: time.minX - slot.maxX, height: size.height))
+        guard !name.isEmpty else { continue }
+        recoveredTimes.insert(timeIndex)
+        results.append(.init(rect: thumbnail.insetBy(dx: -2, dy: -2).integral.intersection(bounds), confidence: 0.82))
+        results.append(.init(rect: name, confidence: 0.86))
+      }
+    }
+    return results
   }
 
   /// Strips trailing inline timestamps/badges (e.g. "Robin 10:30", "Alex · 2h") so only

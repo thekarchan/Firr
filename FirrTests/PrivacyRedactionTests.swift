@@ -875,6 +875,46 @@ extension NativeApplicationTests {
     #expect(names.filter { abs($0.rect.midY - (tops[2] + 36)) < 6 }.count == 2)
   }
 
+  @Test(arguments: [false, true])
+  func compactGroupRowRedactsThumbnailAndTitleWithoutPreview(_ ocrMergesThumbnail: Bool) {
+    typealias Line = PrivacyRedactionDetector.RecognizedTextLine
+    let avatars = [7.0, 72, 137].map { CGRect(x: 10, y: $0, width: 48, height: 48) }
+    let size = CGSize(width: 350, height: 228)
+    let times = [16.0, 81, 146].map { y -> Line in
+      let rect = CGRect(x: 310, y: y, width: 26, height: 10)
+      return Line(rect: rect, nicknameRect: rect, text: "16:42")
+    }
+    let thumbnail = CGRect(x: 16, y: 207, width: 36, height: 13)
+    let visibleTitle = CGRect(x: 61, y: 209, width: 165, height: 14)
+    let observedTitle = ocrMergesThumbnail ? visibleTitle.union(thumbnail) : visibleTitle
+    let time = CGRect(x: 310, y: 211, width: 26, height: 10)
+    let title = Line(rect: observedTitle, nicknameRect: observedTitle, text: "工程協作群")
+    let row = times + [title, .init(rect: time, nicknameRect: time, text: "16:18")]
+    let candidates = PrivacyRedactionDetector.compactListRowCandidates(
+      avatars: avatars, textLines: row, contours: [thumbnail], size: size
+    )
+    #expect(candidates.count == 2)
+    #expect(candidates.contains { $0.rect.contains(thumbnail) })
+    #expect(candidates.contains { $0.rect.contains(visibleTitle) })
+    #expect(candidates.allSatisfy { !$0.rect.intersects(time) })
+
+    #expect(PrivacyRedactionDetector.compactListRowCandidates(
+      avatars: avatars, textLines: row, contours: [], size: size
+    ).isEmpty)
+    #expect(PrivacyRedactionDetector.compactListRowCandidates(
+      avatars: Array(avatars.dropLast()), textLines: row, contours: [thumbnail], size: size
+    ).isEmpty)
+    let offGrid = CGAffineTransform(translationX: 0, y: -21)
+    let displacedTime = time.applying(offGrid)
+    let displacedTitle = observedTitle.applying(offGrid)
+    #expect(PrivacyRedactionDetector.compactListRowCandidates(
+      avatars: avatars, textLines: times + [
+        .init(rect: displacedTitle, nicknameRect: displacedTitle, text: title.text),
+        .init(rect: displacedTime, nicknameRect: displacedTime, text: "16:18")
+      ], contours: [thumbnail.applying(offGrid)], size: size
+    ).isEmpty)
+  }
+
   private func checker() throws -> CGImage {
     let context = try #require(CGContext(data: nil, width: 240, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
