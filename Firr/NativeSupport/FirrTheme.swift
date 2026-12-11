@@ -1,6 +1,41 @@
 import AppKit
 import SwiftUI
 
+nonisolated enum AppAppearance: String, CaseIterable, Identifiable, CustomStringConvertible, Preferences.Serializable {
+  case system
+  case light
+  case dark
+
+  var id: Self { self }
+
+  var description: String {
+    switch self {
+    case .system:
+      return NSLocalizedString("AppearanceSystem", tableName: "AppearanceSettings", comment: "")
+    case .light:
+      return NSLocalizedString("AppearanceLight", tableName: "AppearanceSettings", comment: "")
+    case .dark:
+      return NSLocalizedString("AppearanceDark", tableName: "AppearanceSettings", comment: "")
+    }
+  }
+
+  var nsAppearance: NSAppearance? {
+    switch self {
+    case .system:
+      return nil
+    case .light:
+      return NSAppearance(named: .aqua)
+    case .dark:
+      return NSAppearance(named: .darkAqua)
+    }
+  }
+
+  @MainActor
+  func apply(to application: NSApplication? = NSApp) {
+    application?.appearance = nsAppearance
+  }
+}
+
 /// The charcoal and off-white pair used by AppIcon.icon, inverted for dark appearance.
 @MainActor enum FirrTheme {
   static let nativeAccent = NSColor(name: "FirrAccent") { appearance in

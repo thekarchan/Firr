@@ -40,6 +40,7 @@ nonisolated extension Preferences.Keys {
   static let annotationAlwaysOnTop = Preferences.Key<Bool>("firr.annotationAlwaysOnTop", default: false, store: preferencesStore)
   static let invertZoomScrollDirection = Preferences.Key<Bool>("firr.invertZoomScrollDirection", default: false, store: preferencesStore)
   static let annotationToolbarConfiguration = Preferences.Key<AnnotationToolbarConfiguration>("firr.annotationToolbarConfiguration", default: .default, store: preferencesStore)
+  static let appAppearance = Preferences.Key<AppAppearance>("firr.appAppearance", default: .system, store: preferencesStore)
   static let appLanguage = Preferences.Key<String>("firr.appLanguage", default: "", store: preferencesStore)
   static let editAfterCapture = Preferences.Key<Bool>("firr.editAfterCapture", default: true, store: preferencesStore)
   static let captureFolderBookmark = Preferences.Key<String>("firr.captureFolderBookmark", default: "", store: preferencesStore)
@@ -250,6 +251,10 @@ nonisolated extension Preferences.Key where Value == AnnotationSpotlightShape {
 
 nonisolated extension Preferences.Key where Value == AnnotationArrowStyle {
   static var annotationArrowStyle: Self { Preferences.Keys.annotationArrowStyle }
+}
+
+nonisolated extension Preferences.Key where Value == AppAppearance {
+  static var appAppearance: Self { Preferences.Keys.appAppearance }
 }
 
 nonisolated extension Preferences.Key where Value == CaptureCornerStyle {

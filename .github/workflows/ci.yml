@@ -12,8 +12,6 @@ concurrency:
 
 jobs:
   build-and-test:
-    # The project targets the macOS 27 SDK / Swift 6 toolchain; pick a runner image
-    # whose default Xcode can build it.
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -45,17 +43,13 @@ jobs:
       - name: Build (Debug)
         run: xcodebuild -project Firr.xcodeproj -scheme Firr -configuration Debug build $SIGNING_OFF
 
-      # Always restrict to FirrTests: running UI tests unsigned corrupts FirrUITests-Runner.
       - name: Unit tests (Debug)
         run: |
           xcodebuild -project Firr.xcodeproj -scheme Firr test \
+            -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
             -only-testing:FirrTests $SIGNING_OFF
 
-      # Compile-only check that the tests still build against optimized code (catches
-      # `#if DEBUG` drift). Never *run* Release tests: test-mode detection is DEBUG-only,
-      # so the host app would use real preferences and history. Testability is enabled
-      # here only, so the shipped Release binary is unchanged.
       - name: Unit tests build (Release, compile only)
         run: |
           xcodebuild -project Firr.xcodeproj -scheme Firr build-for-testing \

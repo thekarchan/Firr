@@ -42,3 +42,9 @@
 "LanguageTooltip" = "更改應用程式顯示語言。\n預設：跟隨系統。";
 "LanguageRestartHint" = "更改語言需要重新啟動 Firr 生效。";
 "Restart" = "重新啟動";
+"AppearanceCardTitle" = "外觀模式";
+"Appearance" = "外觀：";
+"AppearanceSystem" = "跟隨系統";
+"AppearanceLight" = "淺色";
+"AppearanceDark" = "深色";
+"AppearanceTooltip" = "選擇淺色或深色外觀，或跟隨系統設定。\n預設：跟隨系統。";

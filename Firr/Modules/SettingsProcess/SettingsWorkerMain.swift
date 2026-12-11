@@ -12,6 +12,7 @@ import SwiftUI
   private static var wasVisibleBeforeCapture = false
   private static var initialFrame: CGRect?
   private static var resourceTask: Task<Void, Never>?
+  private static var appearanceTask: Task<Void, Never>?
 
   static func start() {
     let ppid = getppid()
@@ -46,6 +47,13 @@ import SwiftUI
           case .hello(let parentPID, let snapshot):
             guard parentPID == ppid, windowController == nil, !closing else { _exit(1) }
             SettingsWorkerMirror.shared.apply(snapshot, acknowledged: 0, revision: 0)
+            Preferences[.appAppearance].apply()
+            appearanceTask?.cancel()
+            appearanceTask = Task {
+              for await value in Preferences.updates(.appAppearance) {
+                value.apply()
+              }
+            }
             showSettingsWindow()
           case .update(let revision, let acknowledged, let snapshot, let rejection):
             SettingsWorkerMirror.shared.apply(snapshot, acknowledged: acknowledged, revision: revision)
@@ -116,6 +124,8 @@ import SwiftUI
       reportResources()
       resourceTask?.cancel()
       resourceTask = nil
+      appearanceTask?.cancel()
+      appearanceTask = nil
       if let frame = windowController?.closingFrame ?? windowController?.window?.frame {
         SettingsWorkerOutbox.shared.send(.windowFrame(.init(frame)))
       }

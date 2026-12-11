@@ -664,6 +664,42 @@ extension NativeApplicationTests {
     #expect(languages.contains { $0.code == "zh-Hans" })
     #expect(languages.contains { $0.code == "en" })
   }
+
+  @Test func appAppearanceDefaultsToSystemAndAppliesNSAppearance() {
+    let savedPreference = Preferences[.appAppearance]
+    let savedNSAppearance = NSApp?.appearance
+    defer {
+      Preferences[.appAppearance] = savedPreference
+      NSApp?.appearance = savedNSAppearance
+    }
+
+    Preferences.reset(.appAppearance)
+    #expect(Preferences[.appAppearance] == .system)
+    #expect(AppAppearance.system.nsAppearance == nil)
+    #expect(AppAppearance.light.nsAppearance?.name == .aqua)
+    #expect(AppAppearance.dark.nsAppearance?.name == .darkAqua)
+
+    AppAppearance.dark.apply()
+    #expect(NSApp?.appearance?.name == .darkAqua)
+    AppAppearance.light.apply()
+    #expect(NSApp?.appearance?.name == .aqua)
+    AppAppearance.system.apply()
+    #expect(NSApp?.appearance == nil)
+  }
+
+  @Test func settingsCatalogRoundTripsAppAppearance() throws {
+    let sourceStore = PreferenceStore(memory: [:])
+    let targetStore = PreferenceStore(memory: [:])
+    let sourceEntries = SettingsPreferenceCatalog.entries(store: sourceStore)
+    let targetEntries = SettingsPreferenceCatalog.entries(store: targetStore)
+
+    for mode in AppAppearance.allCases {
+      sourceStore.write(mode, name: Preferences.Keys.appAppearance.name)
+      let encoded = try #require(SettingsPreferenceCatalog.snapshot(sourceEntries)[Preferences.Keys.appAppearance.name])
+      #expect(SettingsPreferenceCatalog.apply(name: Preferences.Keys.appAppearance.name, data: encoded, entries: targetEntries))
+      #expect(targetStore.read(Preferences.Keys.appAppearance.name, fallback: AppAppearance.system) == mode)
+    }
+  }
 }
 
 }

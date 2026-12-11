@@ -36,7 +36,7 @@ import Foundation
       entry(.captureCornerStyle),
       entry(.clearOnQuit), entry(.clearSystemClipboard), entry(.diagnosticsEnabled),
       Entry(.clipboardCheckInterval, store: store, validate: { $0.isFinite && $0 > 0 }),
-      entry(.enabledPasteboardTypes), entry(.highlightMatch), entry(.ignoreAllAppsExceptListed), entry(.ignoreEvents),
+      entry(.enabledPasteboardTypes), entry(.appAppearance), entry(.highlightMatch), entry(.ignoreAllAppsExceptListed), entry(.ignoreEvents),
       entry(.ignoreRegexp), entry(.ignoredApps), entry(.ignoredPasteboardTypes),
       Entry(.imageMaxHeight, store: store, validate: { (1...200).contains($0) }),
       entry(.menuIcon), entry(.pasteByDefault), entry(.pinTo), entry(.pinOrder),

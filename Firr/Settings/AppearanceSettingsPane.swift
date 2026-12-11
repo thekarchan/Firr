@@ -68,6 +68,7 @@ struct AppearanceSettingsPane: View {
     String(format: NSLocalizedString("PreviewDelayTooltip", tableName: "AppearanceSettings", comment: ""),
            Preferences.Keys.previewDelay.defaultValue)
   }
+  @Preference(.appAppearance) private var appAppearance
   @Preference(.appLanguage) private var appLanguage
   @Preference(.popupPosition) private var popupAt
   @Preference(.popupScreen) private var popupScreen
@@ -114,7 +115,29 @@ struct AppearanceSettingsPane: View {
 
   var body: some View {
     SettingsUI.Container {
-      // 1. Language
+      // 1. Appearance
+      SettingsUI.Card {
+        Label(Text("AppearanceCardTitle", tableName: "AppearanceSettings"), systemImage: "circle.lefthalf.filled")
+          .font(.headline)
+      } content: {
+        SettingsUI.Row {
+          Text("Appearance", tableName: "AppearanceSettings")
+            .help(NSLocalizedString("AppearanceTooltip", tableName: "AppearanceSettings", comment: ""))
+        } control: {
+          Picker("", selection: $appAppearance) {
+            ForEach(AppAppearance.allCases) { appearance in
+              Text(appearance.description).tag(appearance)
+            }
+          }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .fixedSize()
+          .help(NSLocalizedString("AppearanceTooltip", tableName: "AppearanceSettings", comment: ""))
+          .accessibilityLabel(Text("Appearance", tableName: "AppearanceSettings"))
+        }
+      }
+
+      // 2. Language
       SettingsUI.Card {
         Label(Text("LanguageCardTitle", tableName: "AppearanceSettings"), systemImage: "globe")
           .font(.headline)

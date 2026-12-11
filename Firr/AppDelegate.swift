@@ -84,8 +84,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
 
+    Preferences[.appAppearance].apply()
+
     preferenceUpdateTasks.forEach { $0.cancel() }
     preferenceUpdateTasks = [
+      Task {
+        for await value in Preferences.updates(.appAppearance) {
+          value.apply()
+        }
+      },
       Task { [weak self] in
         for await value in Preferences.updates(.showInStatusBar) {
           self?.statusItem.isVisible = value

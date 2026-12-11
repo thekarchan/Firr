@@ -42,3 +42,9 @@
 "LanguageTooltip" = "Change the application display language.\nDefault: System Default.";
 "LanguageRestartHint" = "Changing language requires restarting Firr.";
 "Restart" = "Restart";
+"AppearanceCardTitle" = "Appearance";
+"Appearance" = "Theme:";
+"AppearanceSystem" = "System";
+"AppearanceLight" = "Light";
+"AppearanceDark" = "Dark";
+"AppearanceTooltip" = "Choose light or dark appearance, or follow the system setting.\nDefault: System.";
