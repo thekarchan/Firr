@@ -185,7 +185,10 @@ actor PrivacyRedactionDetector {
     let compactRows = Self.compactListRowCandidates(
       avatars: avatars.map(\.rect), textLines: textLines, contours: contours, size: size
     )
-    return Self.mergeAvatarCandidates(avatars + nicknames + compactRows, size: size)
+    let edgeClipped = Self.edgeClippedColumnCandidates(
+      avatars: avatars.map(\.rect), nicknames: nicknames.map(\.rect), contours: contours, size: size
+    )
+    return Self.mergeAvatarCandidates(avatars + nicknames + compactRows + edgeClipped, size: size)
   }
 
   nonisolated static func pixelRect(_ normalized: CGRect, size: CGSize) -> CGRect {
@@ -1448,6 +1451,114 @@ actor PrivacyRedactionDetector {
     return results
   }
 
+  /// Recovers top/bottom edge-clipped avatars (and their clipped side-name slivers
+  /// when OCR cannot read a 2-5 px glyph fragment) continuing a confirmed vertical column.
+  nonisolated static func edgeClippedColumnCandidates(
+    avatars: [CGRect],
+    nicknames: [CGRect],
+    contours: [CGRect],
+    size: CGSize
+  ) -> [PrivacyRedactionCandidate] {
+    guard avatars.count >= 2 else { return [] }
+    let bounds = CGRect(origin: .zero, size: size)
+    let visibleContours = contours.compactMap { visibleRect($0, in: bounds) }
+    func median(_ values: [CGFloat]) -> CGFloat {
+      let sorted = values.sorted()
+      return sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+    }
+
+    var used = Set<Int>()
+    var results: [PrivacyRedactionCandidate] = []
+    for (index, anchor) in avatars.enumerated() where !used.contains(index) {
+      let side = max(anchor.width, anchor.height)
+      guard side >= 14 else { continue }
+      let memberIndices = avatars.indices.filter { other in
+        let peer = avatars[other]
+        let peerSide = max(peer.width, peer.height)
+        return abs(peer.midX - anchor.midX) <= side * 0.28 &&
+          (0.78...1.28).contains(peerSide / side)
+      }
+      used.formUnion(memberIndices)
+      let members = memberIndices.map { avatars[$0] }.sorted { $0.minY < $1.minY }
+      guard members.count >= 2, let first = members.first, let last = members.last else { continue }
+
+      let columnSide = median(members.map { max($0.width, $0.height) })
+      let columnMidX = median(members.map(\.midX))
+      let gaps = zip(members, members.dropFirst())
+        .map { $1.minY - $0.minY }
+        .filter { $0 >= columnSide * 1.1 }
+      let regularPitch: CGFloat?
+      if gaps.count >= 2 {
+        let candidatePitch = median(gaps)
+        let pitchTol = max(columnSide * 0.35, candidatePitch * 0.15)
+        regularPitch = gaps.filter { abs($0 - candidatePitch) <= pitchTol }.count >= 2 ? candidatePitch : nil
+      } else {
+        regularPitch = nil
+      }
+
+      // Measure side nicknames belonging to this column to cover clipped name slivers.
+      var sideGaps: [CGFloat] = []
+      var sideWidths: [CGFloat] = []
+      for avatar in members {
+        if let name = nicknames.first(where: { name in
+          let gap = name.minX - avatar.maxX
+          return (-2...(columnSide * 1.45)).contains(gap) &&
+            name.maxY >= avatar.minY - columnSide * 0.35 &&
+            name.minY <= avatar.maxY + columnSide * 0.35
+        }) {
+          sideGaps.append(max(0, name.minX - avatar.maxX))
+          sideWidths.append(name.width)
+        }
+      }
+
+      let clippedCandidates = visibleContours.filter { rect in
+        guard abs(rect.midX - columnMidX) <= columnSide * 0.32,
+              (0.72...1.35).contains(rect.width / columnSide),
+              rect.height >= max(5, columnSide * 0.22),
+              rect.height < columnSide * 0.85 else { return false }
+        // Must not overlap an already-detected avatar in this column.
+        guard !members.contains(where: { $0.intersects(rect) }) else { return false }
+        let atBottom = rect.minY > last.minY + columnSide * 1.0 &&
+          bounds.maxY - rect.minY <= columnSide * 1.85
+        let atTop = rect.maxY < first.maxY - columnSide * 1.0 &&
+          rect.maxY <= columnSide * 1.85
+        guard atBottom || atTop else { return false }
+        if let pitch = regularPitch {
+          let pitchTol = max(columnSide * 0.45, pitch * 0.16)
+          let step = atBottom ? (rect.minY - last.minY) : (first.minY - rect.minY)
+          guard abs(step - pitch) <= pitchTol else { return false }
+        }
+        return true
+      }
+
+      // Pick at most one top and one bottom clipped avatar per column.
+      let bottomMatch = clippedCandidates
+        .filter { $0.minY > last.minY }
+        .max { $0.width * $0.height < $1.width * $1.height }
+      let topMatch = clippedCandidates
+        .filter { $0.maxY < first.maxY }
+        .max { $0.width * $0.height < $1.width * $1.height }
+
+      for clipped in [topMatch, bottomMatch].compactMap({ $0 }) {
+        let avatarRect = clipped.insetBy(dx: -2, dy: -2).integral.intersection(bounds)
+        guard !avatarRect.isEmpty else { continue }
+        results.append(.init(rect: avatarRect, confidence: 0.82))
+        if sideGaps.count >= 2 {
+          let nameX = clipped.maxX + median(sideGaps)
+          let nameWidth = min(median(sideWidths), bounds.maxX - nameX)
+          if nameWidth >= columnSide * 0.5 {
+            let nameRect = CGRect(x: nameX, y: clipped.minY - 2, width: nameWidth, height: clipped.height + 4)
+              .integral.intersection(bounds)
+            if !nameRect.isEmpty {
+              results.append(.init(rect: nameRect, confidence: 0.82))
+            }
+          }
+        }
+      }
+    }
+    return results
+  }
+
   /// Strips trailing inline timestamps/badges (e.g. "Robin 10:30", "Alex · 2h") so only
   /// the nickname portion is redacted when OCR merges them into a single line.
   nonisolated static func nicknamePrefixRange(in text: String) -> Range<String.Index>? {
@@ -1513,6 +1624,9 @@ actor PrivacyRedactionDetector {
       let avatarCore = avatar.insetBy(dx: min(3, side * 0.1), dy: min(3, side * 0.1))
 
       // Check both right-of-avatar (standard incoming / lists / cards) and left-of-avatar (outgoing).
+      // Small inline avatars (20-26 px feed card author icons) sit beside nicknames
+      // whose line height is nearly equal to the avatar height.
+      let maxLineHeight = max(side * 0.82, min(side * 1.15, 24))
       var bestLine: RecognizedTextLine?
       var bestScore = CGFloat.infinity
 
@@ -1520,10 +1634,10 @@ actor PrivacyRedactionDetector {
         let rect = line.rect
         // A "sender: message" preview is handled below; it is never the title.
         guard line.senderRect == nil else { continue }
-        guard rect.height >= side * 0.12, rect.height <= side * 0.78 else { continue }
+        guard rect.height >= side * 0.12, rect.height <= maxLineHeight else { continue }
         guard rect.minY >= avatar.minY - side * 0.35,
               rect.minY <= avatar.minY + side * 0.52,
-              rect.maxY <= avatar.maxY + side * 0.25 else { continue }
+              rect.maxY <= avatar.maxY + side * 0.35 else { continue }
         let rightGap = rect.minX - avatar.maxX
         let leftGap = avatar.minX - rect.maxX
         let gap: CGFloat
@@ -1560,6 +1674,40 @@ actor PrivacyRedactionDetector {
         let target = bestLine.nicknameRect.insetBy(dx: -3, dy: -2).integral.intersection(bounds)
         if !target.isEmpty && !target.isNull {
           results.append(.init(rect: target, confidence: 0.86))
+        }
+      } else {
+        // Horizontal avatar strips / member grids place each nickname centered directly below its avatar.
+        let hasHorizontalPeer = avatars.contains { peer in
+          guard peer != avatar else { return false }
+          let peerSide = max(peer.width, peer.height)
+          return abs(peer.midY - avatar.midY) <= side * 0.3 &&
+            (0.75...1.33).contains(peerSide / side) &&
+            (side * 0.8...side * 3.5).contains(abs(peer.midX - avatar.midX))
+        }
+        if hasHorizontalPeer {
+          var belowLine: RecognizedTextLine?
+          var belowScore = CGFloat.infinity
+          for line in textLines {
+            let rect = line.rect
+            guard line.senderRect == nil,
+                  rect.height >= side * 0.12, rect.height <= side * 0.65,
+                  rect.minY >= avatar.maxY - side * 0.12,
+                  rect.minY <= avatar.maxY + side * 0.55,
+                  rect.width <= side * 2.8,
+                  abs(rect.midX - avatar.midX) <= max(side * 0.72, rect.width * 0.35),
+                  looksLikeNickname(line.text) else { continue }
+            let score = abs(rect.midX - avatar.midX) + (rect.minY - avatar.maxY) * 2.0
+            if score < belowScore {
+              belowScore = score
+              belowLine = line
+            }
+          }
+          if let belowLine {
+            let target = belowLine.nicknameRect.insetBy(dx: -3, dy: -2).integral.intersection(bounds)
+            if !target.isEmpty && !target.isNull {
+              results.append(.init(rect: target, confidence: 0.85))
+            }
+          }
         }
       }
 

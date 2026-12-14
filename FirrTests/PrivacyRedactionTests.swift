@@ -915,6 +915,71 @@ extension NativeApplicationTests {
     ).isEmpty)
   }
 
+  @Test func horizontalStripLabelsSmallCardAuthorsAndEdgeClippedRowsAreRedacted() {
+    typealias Line = PrivacyRedactionDetector.RecognizedTextLine
+    let size = CGSize(width: 781, height: 839)
+    func line(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) -> Line {
+      let rect = CGRect(x: x, y: y, width: width, height: height)
+      return Line(rect: rect, nicknameRect: rect, text: text)
+    }
+
+    // 1. Top-right horizontal avatar strip with labels centered below each avatar.
+    let stripAvatars = [482.0, 562, 642, 722].map { CGRect(x: $0, y: 52, width: 42, height: 42) }
+    let stripLabels = [
+      line("● 方伟看十年", x: 465, y: 100, width: 74, height: 16),
+      line("• 哥飞", x: 559, y: 100, width: 44, height: 14),
+      line("走路带风的.", x: 607, y: 100, width: 90, height: 14),
+      line("产品犬舍", x: 709, y: 100, width: 52, height: 16)
+    ]
+    let sectionHeader = line("常看的号", x: 465, y: 28, width: 52, height: 16)
+
+    // 2. Vertical column of small inline feed-card avatars (20x20) with ~16-18 px author names.
+    let cardAvatars = [160.0, 290, 420, 548, 676].map { CGRect(x: 488, y: $0, width: 20, height: 20) }
+    let cardAuthors = [
+      line("小众消息", x: 511, y: 162, width: 58, height: 18),
+      line("方伟看十年", x: 511, y: 292, width: 70, height: 16),
+      line("哥飞", x: 511, y: 422, width: 30, height: 14),
+      line("水云山之书舍", x: 511, y: 547, width: 86, height: 18),
+      line("不解难题", x: 513, y: 677, width: 56, height: 16)
+    ]
+    let cardHeadlines = [
+      line("拼多多行业回款最快？自动收货缩短到8天", x: 485, y: 188, width: 290, height: 18),
+      line("投机是会上瘾的", x: 485, y: 316, width: 102, height: 18),
+      line("年入1030万元的开源公司，没有销售团队", x: 485, y: 444, width: 260, height: 22),
+      line("投资者最稀缺的自由，可能不是财富自由", x: 485, y: 573, width: 256, height: 20),
+      line("“优势已被替代、资本尚未收回”", x: 485, y: 701, width: 200, height: 20)
+    ]
+    let allAvatars = stripAvatars + cardAvatars
+    let allLines = [sectionHeader] + stripLabels + cardAuthors + cardHeadlines
+    let nicknames = PrivacyRedactionDetector.nicknameCandidates(
+      avatars: allAvatars, textLines: allLines, contours: allAvatars, size: size
+    )
+
+    for label in stripLabels {
+      #expect(nicknames.contains { $0.rect.intersects(label.rect) }, "Expected strip label '\(label.text)' to be redacted")
+    }
+    #expect(!nicknames.contains { $0.rect.intersects(sectionHeader.rect) }, "Section header above strip must stay visible")
+
+    for author in cardAuthors {
+      #expect(nicknames.contains { $0.rect.intersects(author.rect) }, "Expected card author '\(author.text)' to be redacted")
+    }
+    for headline in cardHeadlines {
+      #expect(!nicknames.contains { $0.rect.intersects(headline.rect) }, "Article headline '\(headline.text)' must stay visible")
+    }
+
+    // 3. Bottom-edge-clipped feed-card avatar (20x7) continuing the vertical column + clipped name sliver.
+    let clippedAvatar = CGRect(x: 488, y: 804, width: 20, height: 7)
+    let offGridFragment = CGRect(x: 488, y: 760, width: 20, height: 7)
+    let edgeClipped = PrivacyRedactionDetector.edgeClippedColumnCandidates(
+      avatars: allAvatars, nicknames: nicknames.map(\.rect),
+      contours: allAvatars + [clippedAvatar, offGridFragment], size: size
+    )
+    #expect(edgeClipped.count == 2)
+    #expect(edgeClipped.contains { $0.rect.contains(clippedAvatar) })
+    #expect(edgeClipped.contains { $0.rect.minX >= clippedAvatar.maxX && $0.rect.minY <= clippedAvatar.minY && $0.rect.width >= 30 })
+    #expect(!edgeClipped.contains { $0.rect.intersects(offGridFragment) })
+  }
+
   private func checker() throws -> CGImage {
     let context = try #require(CGContext(data: nil, width: 240, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
