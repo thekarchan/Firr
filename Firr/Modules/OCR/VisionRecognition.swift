@@ -10,6 +10,7 @@ nonisolated enum VisionRecognition {
   struct VisionOptions: Sendable {
     var recognitionLevel: VNRequestTextRecognitionLevel = .accurate
     var usesLanguageCorrection = true
+    var preferCompatibleRevision = false
   }
 
   static func cachedTranscript(for image: CGImage) -> String? {
@@ -78,28 +79,34 @@ nonisolated enum VisionRecognition {
     if ImageAnalyzer.isSupported {
       let initialTimings = timings
       let primaryBlock: @Sendable () async throws -> OCRWorkerResponse = {
-        var response = try await recognizeWithLiveText(image: image, orientation: orientation, languages: languages, timings: initialTimings)
-        if (lineBreakMode == "auto" || lineBreakMode == "smart"), let text = response.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          let vision = try? await recognizeWithVisionDetails(image: image, orientation: orientation, languages: languages,
-                                                             timings: [:], detectBarcode: false, options: visionOptions)
-          try Task.checkCancellation()
-          if let vision {
-            let restored = OCRLayoutClassifier.restoreBreaks(liveText: text, lines: vision.lines)
-            response = OCRWorkerResponse(text: restored, boxes: response.boxes, failed: response.failed, timings: response.timings,
-              sensitiveRegions: response.sensitiveRegions, unlocatedCount: response.unlocatedCount,
-              resourceUsage: response.resourceUsage, failure: response.failure, diagnostics: response.diagnostics)
-          }
+        let response = try await recognizeWithLiveText(image: image, orientation: orientation, languages: languages, timings: initialTimings)
+        return try await OCRRecognitionPipeline.refineLayout(response, mode: lineBreakMode,
+          deadline: decodeStart.advanced(by: .seconds(1))) { text in
+          let vision = try await recognizeWithVisionDetails(image: image, orientation: orientation, languages: languages,
+            timings: [:], detectBarcode: false, options: visionOptions)
+          return OCRLayoutClassifier.restoreBreaks(liveText: text, lines: vision.lines)
         }
-        return response
       }
 
       if !allowVisionFallback {
         return try await primaryBlock()
       }
-      return try await OCRRecognitionPipeline.recognize(initialTimings: initialTimings, primary: primaryBlock, fallback: { measured in
+      let response = try await OCRRecognitionPipeline.recognize(initialTimings: initialTimings, primary: primaryBlock, fallback: { measured in
         try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: measured,
           detectBarcode: measured["barcode"] == nil, options: visionOptions)
       })
+      // The system service can report success with an empty transcript when
+      // model initialization fails. Require independent evidence of text first.
+      guard response.diagnostics?.engine == .liveText, response.text?.isEmpty == true else { return response }
+      return try await OCRRecognitionPipeline.beforeDeadline(.now.advanced(by: .seconds(3))) {
+        guard hasTextRegions(image: image, orientation: orientation) else { return response }
+        try Task.checkCancellation()
+        var recovery = visionOptions
+        recovery.preferCompatibleRevision = !languages.isEmpty
+        let recovered = try await recognizeWithVision(image: image, orientation: orientation, languages: languages,
+          timings: response.timings ?? initialTimings, detectBarcode: false, options: recovery)
+        return recovered.withDiagnostics(.init(primary: .liveText, engine: .vision, fallbackReason: .empty))
+      }
     }
 
     let response = try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: timings, options: visionOptions)
@@ -155,6 +162,13 @@ nonisolated enum VisionRecognition {
     try SensitiveTextDetector.isUniform(image)
   }
 
+  private static func hasTextRegions(image: CGImage, orientation: CGImagePropertyOrientation) -> Bool {
+    let request = VNDetectTextRectanglesRequest()
+    let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
+    do { try handler.perform([request]) } catch { return false }
+    return request.results?.isEmpty == false
+  }
+
   // Preserve recognition on devices that report Live Text unavailable. This
   // compatibility path retains its separate, unresolved first-use latency gate.
   @concurrent private static func recognizeWithVisionDetails(image: CGImage, orientation: CGImagePropertyOrientation, languages: [String],
@@ -169,6 +183,14 @@ nonisolated enum VisionRecognition {
       let request = VNRecognizeTextRequest()
       request.recognitionLevel = options.recognitionLevel
       request.usesLanguageCorrection = options.usesLanguageCorrection
+      // Only use the older model if it covers the entire explicit selection.
+      // Automatic mode needs both Japanese and Korean.
+      if options.preferCompatibleRevision, VNRecognizeTextRequest.supportedRevisions.contains(2) {
+        let revision = request.revision
+        request.revision = 2
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        if !languages.allSatisfy(supported.contains) { request.revision = revision }
+      }
       request.automaticallyDetectsLanguage = languages.isEmpty
       if !languages.isEmpty { request.recognitionLanguages = languages }
       else {

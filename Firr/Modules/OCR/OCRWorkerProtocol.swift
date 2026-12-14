@@ -14,6 +14,24 @@ nonisolated enum OCRWorkerWire {
   static let version = 1
   static let maximumRequestBytes = 32 * 1024
   static let maximumResponseBytes = 16 * 1024 * 1024
+  static let frameHeaderBytes = 4
+
+  static func encodeFrame(_ payload: Data) -> Data {
+    var length = UInt32(payload.count).bigEndian
+    var frame = Data(capacity: frameHeaderBytes + payload.count)
+    withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
+    frame.append(payload)
+    return frame
+  }
+
+  static func decodeFrameLength(_ header: Data) -> Int? {
+    guard header.count >= frameHeaderBytes else { return nil }
+    var value: UInt32 = 0
+    for byte in header.prefix(frameHeaderBytes) {
+      value = (value << 8) | UInt32(byte)
+    }
+    return Int(value)
+  }
 }
 
 nonisolated struct TextBoundingBox: Codable, Sendable {
@@ -91,7 +109,7 @@ nonisolated struct OCRWorkerResponse: Codable, Sendable {
 }
 
 nonisolated enum OCRWorkerFailure: Error, LocalizedError, Equatable {
-  case unavailable, exited(Int32), invalidResponse, oversizedResponse, invalidRequest
+  case unavailable, timedOut, exited(Int32), invalidResponse, oversizedResponse, invalidRequest
   var errorDescription: String? { NSLocalizedString("Unable to recognize text. Try again.", comment: "") }
 }
 

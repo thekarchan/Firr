@@ -180,6 +180,7 @@ import UniformTypeIdentifiers
       OCRWarmup.shared.cancel()
       if captureKind == .text || captureKind == .translation { cancelCapture() }
       cancelOCR()
+      Task { await OCRWorkerPool.shared.invalidateSession() }
     }
   }
 
@@ -565,7 +566,7 @@ import UniformTypeIdentifiers
   private func scheduleFeedback() {
     guard !AppEnvironment.current.isRunningUnitTests, feedbackTask == nil, progressPanel == nil else { return }
     feedbackTask = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+      do { try await Task.sleep(for: .seconds(1)) } catch { return }
       guard let self else { return }
       self.feedbackTask = nil
       guard self.hasInteractiveRecognition else { return }
@@ -697,6 +698,7 @@ import UniformTypeIdentifiers
 
   func cancelOCR() {
     hideFeedback()
+    firstRecognitionNotice.finish()
     pending.forEach { $0.finish(.failure(CancellationError())) }
     let jobs = pending + [activeJob].compactMap { $0 }
     pending.removeAll()
@@ -711,7 +713,14 @@ import UniformTypeIdentifiers
     try? Storage.shared.context.save()
   }
 
-  func shutdown() { OCRWarmup.shared.cancel(); DesktopColorPicker.shared.finish(); cancelCapture(); cancelOCR(); Clipboard.shared.stop() }
+  func shutdown() {
+    OCRWarmup.shared.cancel()
+    DesktopColorPicker.shared.finish()
+    cancelCapture()
+    cancelOCR()
+    Task { await OCRWorkerPool.shared.invalidateSession() }
+    Clipboard.shared.stop()
+  }
   private func report(_ error: Error, capture: Bool = false) {
     LocalDiagnostics.shared.error(error, component: capture ? .capture : .app)
     logger.error("Feature action failed: \(error.localizedDescription)")

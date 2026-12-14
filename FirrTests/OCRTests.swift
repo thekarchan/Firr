@@ -122,6 +122,72 @@ extension NativeApplicationTests {
     #expect(!OCRIndex.matches("  ", index: index))
   }
 
+  @Test func smartLayoutUsesOnlyTheRemainingRecognitionBudget() async throws {
+    let original = OCRWorkerResponse(text: "One Two", timings: ["analyze": 150],
+      diagnostics: .init(primary: .liveText, engine: .liveText))
+    let restored = try await OCRRecognitionPipeline.refineLayout(original, mode: "auto",
+      deadline: .now.advanced(by: .seconds(2))) { text in
+      #expect(text == "One Two")
+      return "One\nTwo"
+    }
+    #expect(restored.text == "One\nTwo")
+    #expect(restored.timings == original.timings && restored.diagnostics == original.diagnostics)
+    let barcode = original.withDiagnostics(.init(primary: .liveText, engine: .barcode))
+    for (input, mode, deadline) in [(original, "smart", ContinuousClock.now),
+      (barcode, "auto", .now.advanced(by: .seconds(2))), (original, "natural", .now.advanced(by: .seconds(2)))] {
+      let result = try await OCRRecognitionPipeline.refineLayout(input, mode: mode, deadline: deadline) { _ in
+        Issue.record("Unexpected second recognition")
+        return "incorrect"
+      }
+      #expect(result.text == input.text)
+    }
+  }
+
+  @Test func slowLayoutDoesNotBlockOrDiscardTheTranscript() async throws {
+    let original = OCRWorkerResponse(text: "Original", diagnostics: .init(primary: .liveText, engine: .liveText))
+    let start = ContinuousClock.now
+    let result = try await OCRRecognitionPipeline.refineLayout(original, mode: "smart",
+      deadline: start.advanced(by: .milliseconds(100))) { _ in
+      // Simulate a system request that does not respond to task cancellation.
+      await withCheckedContinuation { continuation in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { continuation.resume(returning: "late") }
+      }
+    }
+    #expect(start.duration(to: .now) < .seconds(1))
+    #expect(result.text == original.text)
+    let failed = try await OCRRecognitionPipeline.refineLayout(original, mode: "auto",
+      deadline: .now.advanced(by: .seconds(1))) { _ in throw OCRWorkerFailure.invalidResponse }
+    #expect(failed.text == original.text)
+  }
+
+  @Test func cancelledLayoutCannotPublishTheTranscript() async throws {
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let task = Task {
+      defer { signal.finish() }
+      let response = OCRWorkerResponse(text: "Original", diagnostics: .init(primary: .liveText, engine: .liveText))
+      return try await OCRRecognitionPipeline.refineLayout(response, mode: "auto",
+        deadline: .now.advanced(by: .seconds(2))) { _ in
+        signal.yield()
+        try await Task.sleep(for: .seconds(5))
+        return "late"
+      }
+    }
+    for await _ in started { break }
+    task.cancel()
+    do { _ = try await task.value; Issue.record("Cancelled layout succeeded") }
+    catch { #expect(error is CancellationError) }
+  }
+
+  @Test func expiredRecoveryCannotPublishAnEmptyOrLateResult() async throws {
+    do {
+      _ = try await OCRRecognitionPipeline.beforeDeadline(.now.advanced(by: .milliseconds(50))) {
+        try await Task.sleep(for: .seconds(2))
+        return OCRWorkerResponse(text: "late")
+      }
+      Issue.record("Late recovery succeeded")
+    } catch { #expect(error as? OCRWorkerFailure == .timedOut) }
+  }
+
   @Test func emptyLiveTextReturnsValidEmptyResultWithoutStartingVisionAccurate() async throws {
     let calls = OSAllocatedUnfairLock(initialState: [String]())
     let response = try await OCRRecognitionPipeline.recognize(primary: {
@@ -454,6 +520,22 @@ extension NativeApplicationTests {
                                       arguments: ["-c", String(OCRWorkerWire.maximumResponseBytes + 1), "/dev/zero"], input: Data())
     do { _ = try await oversized.value(); Issue.record("Oversized worker output succeeded") }
     catch { #expect(error as? OCRWorkerFailure == .oversizedResponse) }
+  }
+
+  @Test func stalledTextWorkerIsReapedAndReleasesTheSlot() async throws {
+    let pool = OCRWorkerPool()
+    let child = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+    let operation = OCRWorkerOperation(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"],
+      input: Data(), timeout: .milliseconds(300), onStart: { pid in child.withLock { $0 = pid } })
+    do {
+      _ = try await pool.run(operation, priority: .interactive)
+      Issue.record("Stalled worker succeeded")
+    } catch { #expect(error as? OCRWorkerFailure == .timedOut) }
+    let pid = try #require(child.withLock { $0 })
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    let next = OCRWorkerOperation(executable: URL(fileURLWithPath: "/usr/bin/printf"),
+      arguments: ["%s", #"{"version":1,"text":"next","failed":false}"#], input: Data())
+    #expect(try await pool.run(next, priority: .interactive).text == "next")
   }
 
   @Test func workerCancellationReapsRunningChildAndPreventsPrecancelledLaunch() async throws {
@@ -2037,6 +2119,90 @@ extension NativeApplicationTests {
     #expect(window.frame.width == 420)
     panel.openTranslationSettings()
     #expect(opened.withLock { $0 } == 1)
+  }
+
+  @Test func workerWireFrameRoundTripsLengthAndPayload() {
+    let payload = Data("{\"version\":1}".utf8)
+    let frame = OCRWorkerWire.encodeFrame(payload)
+    #expect(frame.count == OCRWorkerWire.frameHeaderBytes + payload.count)
+    #expect(OCRWorkerWire.decodeFrameLength(frame) == payload.count)
+    #expect(frame.dropFirst(OCRWorkerWire.frameHeaderBytes) == payload)
+    #expect(OCRWorkerWire.decodeFrameLength(Data([0, 1])) == nil)
+  }
+
+  @Test func persistentWorkerSessionReusesSameProcessAutoExitsWhenIdleAndInvalidatesCleanly() async throws {
+    let script = #"""
+    use strict;
+    use warnings;
+    $| = 1;
+    binmode(STDIN);
+    binmode(STDOUT);
+    my $idle = 5.0;
+    for (my $i = 0; $i < @ARGV; $i++) {
+      $idle = $ARGV[$i + 1] + 0 if $ARGV[$i] eq '--idle-timeout' && $i + 1 < @ARGV;
+    }
+    while (1) {
+      my $rin = '';
+      vec($rin, fileno(STDIN), 1) = 1;
+      my $nfound = select($rin, undef, undef, $idle);
+      exit(0) if !$nfound;
+      my $hdr = '';
+      my $got = sysread(STDIN, $hdr, 4);
+      exit(0) if !defined($got) || $got < 4;
+      my $len = unpack('N', $hdr);
+      my $body = '';
+      while (length($body) < $len) {
+        my $chunk = '';
+        my $n = sysread(STDIN, $chunk, $len - length($body));
+        exit(1) if !defined($n) || $n == 0;
+        $body .= $chunk;
+      }
+      my $resp = "{\"version\":1,\"text\":\"$$\",\"failed\":false}";
+      my $frame = pack('N', length($resp)) . $resp;
+      syswrite(STDOUT, $frame);
+    }
+    """#
+    let executable = URL(fileURLWithPath: "/usr/bin/perl")
+    let args = ["-e", script, "--"]
+    let input = Data("{\"version\":1}".utf8)
+    let pool = OCRWorkerPool()
+
+    // Two back-to-back requests must reuse the exact same warm worker PID.
+    let first = try await pool.runSession(executable: executable, arguments: args, input: input, priority: .interactive, idleTimeoutSeconds: 0.3)
+    let firstPID = try #require(await pool.warmSessionPID)
+    #expect(first.text == String(firstPID))
+
+    let second = try await pool.runSession(executable: executable, arguments: args, input: input, priority: .interactive, idleTimeoutSeconds: 0.3)
+    let secondPID = try #require(await pool.warmSessionPID)
+    #expect(firstPID == secondPID)
+    #expect(second.text == String(firstPID))
+
+    // After the idle timeout elapses, the worker exits on its own and the next request seamlessly spawns a new PID.
+    try await Task.sleep(for: .milliseconds(550))
+    let third = try await pool.runSession(executable: executable, arguments: args, input: input, priority: .interactive, idleTimeoutSeconds: 0.3)
+    let thirdPID = try #require(await pool.warmSessionPID)
+    #expect(thirdPID != firstPID)
+    #expect(third.text == String(thirdPID))
+
+    // Explicit invalidation immediately tears down the warm session.
+    await pool.invalidateSession()
+    #expect(await pool.warmSessionPID == nil)
+  }
+
+  @Test func detachedTimeoutFlagIsSetOnlyWhenBeforeDeadlineAbandonsWork() async throws {
+    _ = OCRRecognitionPipeline.consumeDetachedTimeout()
+    let fast = try await OCRRecognitionPipeline.beforeDeadline(.now.advanced(by: .seconds(1))) { "ok" }
+    #expect(fast == "ok")
+    #expect(!OCRRecognitionPipeline.consumeDetachedTimeout())
+
+    await #expect(throws: OCRWorkerFailure.timedOut) {
+      try await OCRRecognitionPipeline.beforeDeadline(.now.advanced(by: .milliseconds(30))) {
+        try await Task.sleep(for: .seconds(5))
+        return "late"
+      }
+    }
+    #expect(OCRRecognitionPipeline.consumeDetachedTimeout())
+    #expect(!OCRRecognitionPipeline.consumeDetachedTimeout())
   }
 
 }

@@ -11,10 +11,6 @@ A native macOS menu bar utility for screenshots, annotation, OCR, and clipboard 
 - Browse and search clipboard and image history; copy items or paste them into another app.
 - Configure shortcuts, capture behavior, history, and appearance.
 
-## Build
-
-Open `Firr.xcodeproj` in Xcode and build the Firr scheme. Run the Firr tests using Xcode.
-
 ## License
 
 GNU General Public License v3.0 only. See [LICENSE](LICENSE).

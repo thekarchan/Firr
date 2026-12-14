@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A lightweight, non-activating floating HUD shown during slow interactive OCR (>500ms).
+/// A non-activating floating HUD shown during slow interactive OCR.
 @MainActor final class OCRProgressPanel: NSWindowController {
   init(anchor: CGRect? = nil, firstRecognition: Bool = false, cancel: @escaping () -> Void) {
     let visible = NSScreen.hintScreenFrame(for: anchor)
