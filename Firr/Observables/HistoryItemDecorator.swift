@@ -62,7 +62,15 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
   // NSCache owns idle previews. A decorator must not defeat cache eviction by
   // retaining every image visited while the history window remains open.
   @ObservationIgnored weak var previewImage: NSImage?
-  private(set) var previewText = SizedString("")
+  @ObservationIgnored private var cachedPreviewText: SizedString?
+  private var previewTextVersion: Int = 0
+  var previewText: SizedString {
+    _ = previewTextVersion
+    if let cachedPreviewText { return cachedPreviewText }
+    let loaded = loadAndObservePreviewText()
+    cachedPreviewText = loaded
+    return loaded
+  }
   var thumbnailImage: NSImage?
   // Reserve the image geometry before its asynchronous thumbnail is decoded.
   var thumbnailLayoutSize: NSSize? {
@@ -128,7 +136,6 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
 
     synchronizeItemPin()
     synchronizeItemTitle()
-    synchronizeItemText()
   }
 
   @MainActor
@@ -225,17 +232,18 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
     generateThumbnailImage()
   }
 
-  func highlight(_ query: String, _ ranges: [Range<String.Index>]) {
+  func highlight(_ query: String, _ ranges: [Range<String.Index>], highlightMatch: HighlightMatch? = nil) {
     guard !query.isEmpty, !title.isEmpty else {
-      attributedTitle = nil
+      if attributedTitle != nil { attributedTitle = nil }
       return
     }
 
+    let style = highlightMatch ?? Preferences[.highlightMatch]
     var attributedString = AttributedString(title.shortened(to: 500))
     for range in ranges {
       if let lowerBound = AttributedString.Index(range.lowerBound, within: attributedString),
          let upperBound = AttributedString.Index(range.upperBound, within: attributedString) {
-        switch Preferences[.highlightMatch] {
+        switch style {
         case .bold:
           attributedString[lowerBound..<upperBound].font = .bold(.body)()
         case .italic:
@@ -360,12 +368,14 @@ class HistoryItemDecorator: Identifiable, Equatable, HasVisibility {
     }
   }
 
-  private func synchronizeItemText() {
-    previewText = withObservationTracking {
+  private func loadAndObservePreviewText() -> SizedString {
+    withObservationTracking {
       SizedString(item.previewableText, maxParagraphBytes: Self.previewMaxParagraphSize)
     } onChange: { [weak self] in
       DispatchQueue.main.async { [weak self] in
-        self?.synchronizeItemText()
+        guard let self else { return }
+        self.cachedPreviewText = nil
+        self.previewTextVersion &+= 1
       }
     }
   }

@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import Vision
 
 @MainActor enum ScreenCaptureService {
   enum Failure: LocalizedError {
@@ -16,6 +17,181 @@ import ScreenCaptureKit
       guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
       return CaptureDisplay(id: id, frame: screen.frame, scale: screen.backingScaleFactor)
     }
+  }
+
+  /// Returns front-to-back on-screen application window frames in AppKit global
+  /// points, clipped to the displays they intersect.
+  static func onScreenWindowFrames(for displays: [CaptureDisplay]) -> [CGRect] {
+    guard let list = CGWindowListCopyWindowInfo(
+      [.optionOnScreenOnly, .excludeDesktopElements],
+      kCGNullWindowID
+    ) as? [[String: Any]] else {
+      return []
+    }
+    return windowFrames(from: list, displays: displays)
+  }
+
+  nonisolated static func windowFrames(
+    from windowInfoList: [[String: Any]],
+    displays: [CaptureDisplay],
+    excludingPID: pid_t? = nil
+  ) -> [CGRect] {
+    guard let primaryHeight = displays.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? displays.first?.frame.height else {
+      return []
+    }
+    let ignoredOwners: Set<String> = [
+      "WindowManager", "Window Server", "Dock", "Control Center", "Notification Center"
+    ]
+    var result: [CGRect] = []
+    for info in windowInfoList {
+      guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer == 0 else { continue }
+      if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0 { continue }
+      if let excludingPID,
+         let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+         pid == excludingPID {
+        continue
+      }
+      if let owner = info[kCGWindowOwnerName as String] as? String, ignoredOwners.contains(owner) { continue }
+      guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+            let cgRect = CGRect(dictionaryRepresentation: boundsDict),
+            cgRect.width >= 16, cgRect.height >= 16 else { continue }
+      let appKitRect = CGRect(
+        x: cgRect.origin.x,
+        y: primaryHeight - cgRect.maxY,
+        width: cgRect.width,
+        height: cgRect.height
+      )
+      let intersecting = displays.filter {
+        let part = $0.frame.intersection(appKitRect)
+        return !part.isNull && !part.isEmpty
+      }
+      guard !intersecting.isEmpty else { continue }
+      let clipBounds = intersecting.reduce(CGRect.null) { $0.union($1.frame) }
+      let clipped = appKitRect.intersection(clipBounds)
+      guard !clipped.isNull, clipped.width >= 16, clipped.height >= 16 else { continue }
+      result.append(clipped)
+    }
+    return result
+  }
+
+  /// Detects prominent axis-aligned UI rectangles (such as web modals, dialogs,
+  /// and cards) inside frozen display images in AppKit global coordinates.
+  nonisolated static func detectSubRegions(
+    in frozenImages: [UInt32: CGImage],
+    displays: [CaptureDisplay]
+  ) -> [CGRect] {
+    var regions: [CGRect] = []
+    for display in displays {
+      guard let image = frozenImages[display.id] else { continue }
+      let request = VNDetectRectanglesRequest()
+      request.maximumObservations = 20
+      request.minimumSize = 0.08
+      request.minimumAspectRatio = 0.2
+      request.quadratureTolerance = 5
+      request.minimumConfidence = 0.55
+      let handler = VNImageRequestHandler(cgImage: image, options: [:])
+      try? handler.perform([request])
+      for obs in request.results ?? [] {
+        // Keep strictly horizontal/vertical UI rectangles.
+        guard abs(obs.topLeft.y - obs.topRight.y) < 0.01,
+              abs(obs.bottomLeft.y - obs.bottomRight.y) < 0.01,
+              abs(obs.topLeft.x - obs.bottomLeft.x) < 0.01,
+              abs(obs.topRight.x - obs.bottomRight.x) < 0.01 else {
+          continue
+        }
+        let box = obs.boundingBox
+        let rect = CGRect(
+          x: display.frame.minX + box.minX * display.frame.width,
+          y: display.frame.minY + box.minY * display.frame.height,
+          width: box.width * display.frame.width,
+          height: box.height * display.frame.height
+        ).integral
+        guard rect.width >= 80, rect.height >= 80 else { continue }
+        regions.append(rect)
+      }
+    }
+    return regions
+  }
+
+  /// Estimates a window or modal's corner radius (in points) by sampling the
+  /// 45° corner diagonals in the frozen display image.
+  nonisolated static func estimateCornerRadius(
+    for rect: CGRect,
+    in frozenImages: [UInt32: CGImage],
+    displays: [CaptureDisplay]
+  ) -> CGFloat? {
+    guard let display = displays.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
+            ?? displays.first(where: { !$0.frame.intersection(rect).isEmpty }),
+          let image = frozenImages[display.id] else {
+      return nil
+    }
+    let scaleX = CGFloat(image.width) / max(1, display.frame.width)
+    let scaleY = CGFloat(image.height) / max(1, display.frame.height)
+    let scale = (scaleX + scaleY) / 2
+    let pxRect = CGRect(
+      x: (rect.minX - display.frame.minX) * scaleX,
+      y: (display.frame.maxY - rect.maxY) * scaleY,
+      width: rect.width * scaleX,
+      height: rect.height * scaleY
+    ).integral
+    let maxD = min(Int(ceil(28 * scale * 0.30)), Int(min(pxRect.width, pxRect.height) / 4))
+    guard maxD >= 2 else { return nil }
+    let pad = 2
+    let patchSize = maxD + 4 + pad
+    let corners: [(CGPoint, CGPoint)] = [
+      (CGPoint(x: pxRect.minX, y: pxRect.minY), CGPoint(x: 1, y: 1)),
+      (CGPoint(x: pxRect.maxX - 1, y: pxRect.minY), CGPoint(x: -1, y: 1)),
+      (CGPoint(x: pxRect.minX, y: pxRect.maxY - 1), CGPoint(x: 1, y: -1)),
+      (CGPoint(x: pxRect.maxX - 1, y: pxRect.maxY - 1), CGPoint(x: -1, y: -1))
+    ]
+    var estimates: [CGFloat] = []
+    let space = CGColorSpaceCreateDeviceRGB()
+    for (origin, dir) in corners {
+      let startX = origin.x - dir.x * CGFloat(pad)
+      let startY = origin.y - dir.y * CGFloat(pad)
+      let cropX = dir.x > 0 ? startX : startX - CGFloat(patchSize - 1)
+      let cropY = dir.y > 0 ? startY : startY - CGFloat(patchSize - 1)
+      let cropRect = CGRect(x: cropX, y: cropY, width: CGFloat(patchSize), height: CGFloat(patchSize))
+      guard cropRect.minX >= 0, cropRect.minY >= 0,
+            cropRect.maxX <= CGFloat(image.width), cropRect.maxY <= CGFloat(image.height),
+            let cropped = image.cropping(to: cropRect) else { continue }
+      var pixels = [UInt8](repeating: 0, count: patchSize * patchSize * 4)
+      guard let ctx = CGContext(data: &pixels, width: patchSize, height: patchSize, bitsPerComponent: 8,
+                                bytesPerRow: patchSize * 4, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+      ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: patchSize, height: patchSize))
+      func rgb(_ offset: Int) -> (Int, Int, Int) {
+        let step = pad + offset
+        let lx = dir.x > 0 ? step : (patchSize - 1 - step)
+        let ly = dir.y > 0 ? step : (patchSize - 1 - step)
+        let idx = (ly * patchSize + lx) * 4
+        return (Int(pixels[idx]), Int(pixels[idx + 1]), Int(pixels[idx + 2]))
+      }
+      func dist(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Int {
+        abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2)
+      }
+      let cornerColor = rgb(0)
+      let inColor = rgb(maxD + 2)
+      if dist(cornerColor, inColor) < 24 {
+        let outsideColor = rgb(-pad)
+        if dist(outsideColor, inColor) >= 24 {
+          estimates.append(0)
+        }
+        continue
+      }
+      for d in 0...maxD {
+        let c = rgb(d)
+        if dist(c, inColor) < dist(c, cornerColor) {
+          let radiusPt = (CGFloat(d) / (1.0 - sqrt(0.5))) / scale
+          estimates.append(radiusPt)
+          break
+        }
+      }
+    }
+    guard !estimates.isEmpty else { return nil }
+    estimates.sort()
+    return estimates[estimates.count / 2].rounded()
   }
 
   static func capture(window filter: SCContentFilter) async throws -> CGImage {

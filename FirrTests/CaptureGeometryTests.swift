@@ -124,6 +124,35 @@ nonisolated struct CaptureGeometryTests {
     #expect(start != end)
   }
 
+  @Test func convertsAndFiltersQuartzWindowFramesAcrossDisplays() {
+    let displays = [
+      CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1710, height: 1112), scale: 2),
+      CaptureDisplay(id: 2, frame: CGRect(x: 1710, y: -328, width: 2560, height: 1440), scale: 1)
+    ]
+    func entry(_ rect: CGRect, layer: Int = 0, alpha: Double = 1, owner: String = "Safari", pid: Int32 = 100) -> [String: Any] {
+      [
+        kCGWindowLayer as String: layer,
+        kCGWindowAlpha as String: alpha,
+        kCGWindowOwnerName as String: owner,
+        kCGWindowOwnerPID as String: pid,
+        kCGWindowBounds as String: rect.dictionaryRepresentation
+      ]
+    }
+    let raw: [[String: Any]] = [
+      entry(CGRect(x: 2118, y: 82, width: 1770, height: 1243), owner: "Editor"),
+      entry(CGRect(x: 100, y: 50, width: 400, height: 300), owner: "WindowManager"),
+      entry(CGRect(x: 100, y: 50, width: 400, height: 300), layer: 25, owner: "Menu"),
+      entry(CGRect(x: 100, y: 50, width: 400, height: 300), alpha: 0, owner: "Hidden"),
+      entry(CGRect(x: 100, y: 50, width: 10, height: 10), owner: "Tiny"),
+      entry(CGRect(x: -50, y: 100, width: 300, height: 200), owner: "ClippedLeft"),
+      entry(CGRect(x: 200, y: 200, width: 300, height: 200), pid: 999)
+    ]
+    let frames = ScreenCaptureService.windowFrames(from: raw, displays: displays, excludingPID: 999)
+    #expect(frames.count == 2)
+    #expect(frames[0] == CGRect(x: 2118, y: -213, width: 1770, height: 1243))
+    #expect(frames[1] == CGRect(x: 0, y: 812, width: 250, height: 200))
+  }
+
 }
 
 extension NativeApplicationTests {
@@ -210,7 +239,9 @@ extension NativeApplicationTests {
       NSGraphicsContext.restoreGraphicsState()
       let outside = try #require(bitmap.colorAt(x: 20, y: 20)?.alphaComponent)
       let inside = try #require(bitmap.colorAt(x: 120, y: 120)?.alphaComponent)
-      let borderValues = (78...81).compactMap { bitmap.colorAt(x: $0, y: 100)?.alphaComponent }
+      let borderValues = (96...104).flatMap { y in
+        (79...81).compactMap { bitmap.colorAt(x: $0, y: y)?.alphaComponent }
+      }
       let border = try #require(borderValues.max())
       #expect(outside == 0)
       #expect(inside > 0.08 && inside < 0.16)
@@ -242,6 +273,118 @@ extension NativeApplicationTests {
         let alpha = try #require(bitmap.colorAt(x: Int(corner.x), y: bitmap.pixelsHigh - 1 - Int(corner.y))?.alphaComponent)
         #expect(alpha > 0.05)
       }
+    }
+
+    @Test func hoveringMatchesFrontmostWindowAndClickingCapturesIt() throws {
+      let front = CGRect(x: 150, y: 250, width: 200, height: 120)
+      let back = CGRect(x: 100, y: 200, width: 400, height: 300)
+      let selection = RegionSelection(displays: [], windowFrames: [front, back])
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      defer { selection.cancel() }
+
+      selection.hover(at: CGPoint(x: 200, y: 300))
+      #expect(selection.hoveredWindow == front)
+      #expect(selection.displayedRegion == front)
+      #expect(selection.isHighlightingHoveredWindow == true)
+
+      selection.hover(at: CGPoint(x: 110, y: 210))
+      #expect(selection.hoveredWindow == back)
+
+      selection.begin(at: CGPoint(x: 110, y: 210))
+      selection.drag(to: CGPoint(x: 112, y: 211))
+      #expect(selection.isHighlightingHoveredWindow == true)
+      selection.accept(at: CGPoint(x: 112, y: 211))
+      #expect(results.count == 1)
+      #expect(try #require(results.first ?? nil).region == back)
+    }
+
+    @Test func draggingFromInsideHoveredWindowCapturesManualRegionInstead() throws {
+      let winFrame = CGRect(x: 100, y: 200, width: 400, height: 300)
+      let selection = RegionSelection(displays: [], windowFrames: [winFrame])
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      defer { selection.cancel() }
+
+      selection.hover(at: CGPoint(x: 150, y: 250))
+      #expect(selection.displayedRegion == winFrame)
+
+      selection.begin(at: CGPoint(x: 150, y: 250))
+      selection.drag(to: CGPoint(x: 260, y: 340))
+      #expect(selection.isHighlightingHoveredWindow == false)
+      #expect(selection.displayedRegion == CGRect(x: 150, y: 250, width: 110, height: 90))
+      selection.accept(at: CGPoint(x: 260, y: 340))
+      #expect(results.count == 1)
+      #expect(try #require(results.first ?? nil).region == CGRect(x: 150, y: 250, width: 110, height: 90))
+    }
+
+    @Test func clickingOutsideAnyWindowCancelsSelection() {
+      let winFrame = CGRect(x: 100, y: 200, width: 200, height: 150)
+      let selection = RegionSelection(displays: [], windowFrames: [winFrame])
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      defer { selection.cancel() }
+
+      selection.hover(at: CGPoint(x: 20, y: 20))
+      #expect(selection.hoveredWindow == nil)
+      selection.begin(at: CGPoint(x: 20, y: 20))
+      selection.accept(at: CGPoint(x: 20, y: 20))
+      #expect(results.count == 1)
+      #expect((results.first ?? nil) == nil)
+    }
+
+    @Test func hoveringInsideDetectedModalRefinesSelectionToModal() throws {
+      let browserWindow = CGRect(x: 0, y: 0, width: 1200, height: 800)
+      let modalDialog = CGRect(x: 400, y: 150, width: 400, height: 500)
+      let selection = RegionSelection(displays: [], windowFrames: [browserWindow],
+                                      detectedSubRegions: [modalDialog])
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      defer { selection.cancel() }
+
+      selection.hover(at: CGPoint(x: 100, y: 100))
+      #expect(selection.hoveredWindow == browserWindow)
+
+      selection.hover(at: CGPoint(x: 500, y: 300))
+      #expect(selection.hoveredWindow == modalDialog)
+
+      selection.begin(at: CGPoint(x: 500, y: 300))
+      selection.accept(at: CGPoint(x: 500, y: 300))
+      #expect(results.count == 1)
+      #expect(try #require(results.first ?? nil).region == modalDialog)
+      #expect(try #require(results.first ?? nil).matchedCornerRadius != nil)
+    }
+
+    @Test func autoMatchedWindowUsesWindowCornerRadiusWhileManualDragUsesDefault() throws {
+      let display = CaptureDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 300, height: 200), scale: 2)
+      let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 400,
+                                              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                              isPlanar: false, colorSpaceName: .deviceRGB,
+                                              bytesPerRow: 0, bitsPerPixel: 0))
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      NSColor.darkGray.setFill()
+      NSRect(x: 0, y: 0, width: 600, height: 400).fill()
+      NSColor.white.setFill()
+      NSBezierPath(roundedRect: NSRect(x: 80, y: 60, width: 440, height: 280), xRadius: 32, yRadius: 32).fill()
+      NSGraphicsContext.restoreGraphicsState()
+      let frozen = try #require(rep.cgImage)
+      let windowRect = CGRect(x: 40, y: 30, width: 220, height: 140)
+
+      let selection = RegionSelection(displays: [display], frozenImages: [1: frozen],
+                                      windowFrames: [windowRect], cornerStyle: .square)
+      var results: [RegionSelection.Result?] = []
+      selection.show { results.append($0) }
+      defer { selection.cancel() }
+
+      selection.hover(at: CGPoint(x: 150, y: 100))
+      #expect(selection.activeCornerRadius >= 14 && selection.activeCornerRadius <= 18)
+
+      selection.begin(at: CGPoint(x: 80, y: 80))
+      selection.drag(to: CGPoint(x: 180, y: 140))
+      #expect(selection.activeCornerRadius == 0)
+      selection.accept(at: CGPoint(x: 180, y: 140))
+      #expect(try #require(results.first ?? nil).matchedCornerRadius == nil)
     }
   }
 }

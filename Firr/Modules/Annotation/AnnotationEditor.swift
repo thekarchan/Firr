@@ -889,39 +889,51 @@ struct AnnotationEditorView: View {
     Divider().frame(width: 1, height: 18).padding(.horizontal, AnnotationToolbarLayout.spacing)
   }
 
+  private func toolbarActionIconButton(
+    symbol: String,
+    help: String,
+    accessibilityLabel: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      annotationToolbarIcon(symbol).frame(width: 32, height: 32)
+    }
+    .buttonStyle(AnnotationControlStyle())
+    .focusEffectDisabled()
+    .annotationHelp(help)
+    .accessibilityLabel(Text(accessibilityLabel))
+  }
+
   @ViewBuilder
   private func actionButton(for action: AnnotationToolbarAction) -> some View {
     switch action {
     case .save:
-      Button(action: save) {
-        annotationToolbarIcon(action.symbol).frame(width: 32, height: 32)
-      }
-      .buttonStyle(AnnotationControlStyle())
-      .focusEffectDisabled()
+      toolbarActionIconButton(
+        symbol: action.symbol,
+        help: "\(NSLocalizedString("Save", comment: ""))(⌘S)",
+        accessibilityLabel: NSLocalizedString("Save", comment: ""),
+        action: save
+      )
       .keyboardShortcut("s", modifiers: .command)
-      .annotationHelp("\(NSLocalizedString("Save", comment: ""))(⌘S)")
-      .accessibilityLabel(Text(NSLocalizedString("Save", comment: "")))
 
     case .saveToPhotos:
-      Button(action: saveToPhotos) {
-        annotationToolbarIcon(action.symbol).frame(width: 32, height: 32)
-      }
-      .buttonStyle(AnnotationControlStyle())
-      .focusEffectDisabled()
+      toolbarActionIconButton(
+        symbol: action.symbol,
+        help: NSLocalizedString("Save to Photos", comment: ""),
+        accessibilityLabel: NSLocalizedString("Save to Photos", comment: ""),
+        action: saveToPhotos
+      )
       .disabled(session.isSavingToPhotos)
-      .annotationHelp(NSLocalizedString("Save to Photos", comment: ""))
-      .accessibilityLabel(Text(NSLocalizedString("Save to Photos", comment: "")))
       .accessibilityIdentifier("annotation.saveToPhotos")
 
     case .copy:
-      Button(action: copy) {
-        annotationToolbarIcon(action.symbol).frame(width: 32, height: 32)
-      }
-      .buttonStyle(AnnotationControlStyle())
-      .focusEffectDisabled()
+      toolbarActionIconButton(
+        symbol: action.symbol,
+        help: "\(NSLocalizedString("Copy", comment: ""))(⌘C)",
+        accessibilityLabel: NSLocalizedString("Copy", comment: ""),
+        action: copy
+      )
       .keyboardShortcut("c", modifiers: [.command, .shift])
-      .annotationHelp("\(NSLocalizedString("Copy", comment: ""))(⌘C)")
-      .accessibilityLabel(Text(NSLocalizedString("Copy", comment: "")))
     }
   }
 
@@ -987,32 +999,23 @@ struct AnnotationEditorView: View {
     }
 
     let noneButton = Group {
-      if isFill {
+      if isFill || target.isShape {
+        let selected = isFill ? isNoFill : isNoBorder
+        let key = isFill ? "No fill" : "No border"
+        let identifier = isFill ? "annotation.fillColor.none" : "annotation.color.noBorder"
         Button {
           prepareToolPropertyEdit(for: tool)
-          session.setShapeFill(nil, for: tool)
+          if isFill { session.setShapeFill(nil, for: tool) }
+          else { session.setStrokeWidth(0, for: target) }
         } label: {
           AnnotationNoneColorSwatch()
         }
-        .buttonStyle(AnnotationColorSwatchStyle(isSelected: isNoFill))
+        .buttonStyle(AnnotationColorSwatchStyle(isSelected: selected))
         .focusEffectDisabled()
-        .annotationHelp(NSLocalizedString("No fill", comment: ""))
-        .accessibilityLabel(Text(LocalizedStringKey("No fill")))
-        .accessibilityIdentifier("annotation.fillColor.none")
-        .accessibilityAddTraits(isNoFill ? .isSelected : [])
-      } else if target.isShape {
-        Button {
-          prepareToolPropertyEdit(for: tool)
-          session.setStrokeWidth(0, for: target)
-        } label: {
-          AnnotationNoneColorSwatch()
-        }
-        .buttonStyle(AnnotationColorSwatchStyle(isSelected: isNoBorder))
-        .focusEffectDisabled()
-        .annotationHelp(NSLocalizedString("No border", comment: ""))
-        .accessibilityLabel(Text(LocalizedStringKey("No border")))
-        .accessibilityIdentifier("annotation.color.noBorder")
-        .accessibilityAddTraits(isNoBorder ? .isSelected : [])
+        .annotationHelp(NSLocalizedString(key, comment: ""))
+        .accessibilityLabel(Text(LocalizedStringKey(key)))
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }
 
@@ -1048,7 +1051,7 @@ struct AnnotationEditorView: View {
       }
     }
 
-    let customColorButton = Button {
+    let customColorButton = Button { [session] in
       let initialNSColor = ((currentColor?.isRainbow == true ? nil : currentColor) ?? session.color(for: target)).nsColor
       let scopeTool = tool
       let targetTool = target
@@ -1123,18 +1126,25 @@ struct AnnotationEditorView: View {
     }
   }
 
+  private func propertySectionHeader(_ title: String, value: String) -> some View {
+    HStack {
+      Text(title).font(.subheadline).foregroundStyle(.secondary)
+      Spacer()
+      Text(value)
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        .foregroundStyle(.secondary)
+    }
+  }
+
   @ViewBuilder
   private func toolTextSection(for tool: AnnotationTool) -> some View {
     let baseRange = session.fontSizeRange
     let sliderRange = min(baseRange.lowerBound, session.fontSize)...max(baseRange.upperBound, session.fontSize)
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(NSLocalizedString("Font size", comment: "")).font(.subheadline).foregroundStyle(.secondary)
-        Spacer()
-        Text(session.hasMixedFontSizes ? NSLocalizedString("Multiple", comment: "") : "\(Int(session.fontSize)) pt")
-          .font(.system(size: 11, weight: .semibold, design: .monospaced))
-          .foregroundStyle(.secondary)
-      }
+      propertySectionHeader(
+        NSLocalizedString("Font size", comment: ""),
+        value: session.hasMixedFontSizes ? NSLocalizedString("Multiple", comment: "") : "\(Int(session.fontSize)) pt"
+      )
       HStack(spacing: 4) {
         ForEach(session.scaleMetrics.fontSizePresets, id: \.self) { size in
           Button {
@@ -1160,15 +1170,12 @@ struct AnnotationEditorView: View {
     let isMixed = tool == .select && session.hasMixedWidths
     let baseRange = session.strokeWidthRange(for: target)
     let sliderRange = min(baseRange.lowerBound, currentWidth)...max(baseRange.upperBound, currentWidth)
+    let radius = max(7, currentWidth * 3)
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(NSLocalizedString("Stroke width", comment: "")).font(.subheadline).foregroundStyle(.secondary)
-        Spacer()
-        let radius = max(7, currentWidth * 3)
-        Text(isMixed ? NSLocalizedString("Multiple", comment: "") : "\(Int(radius * 2)) px")
-          .font(.system(size: 11, weight: .semibold, design: .monospaced))
-          .foregroundStyle(.secondary)
-      }
+      propertySectionHeader(
+        NSLocalizedString("Stroke width", comment: ""),
+        value: isMixed ? NSLocalizedString("Multiple", comment: "") : "\(Int(radius * 2)) px"
+      )
       HStack(spacing: 8) {
         ForEach(session.scaleMetrics.stepWidthPresets, id: \.pixelWidth) { item in
           let diameter = Int(max(7, CGFloat(item.pixelWidth) * 3) * 2)
@@ -1251,13 +1258,10 @@ struct AnnotationEditorView: View {
   @ViewBuilder
   private func toolBlurPixelateSection(for targetTool: AnnotationTool, scopeTool tool: AnnotationTool) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(NSLocalizedString(targetTool.title, comment: "")).font(.subheadline).foregroundStyle(.secondary)
-        Spacer()
-        Text("\(Int(displayedEffectIntensity(for: targetTool, scopeTool: tool))) px")
-          .font(.system(size: 11, weight: .semibold, design: .monospaced))
-          .foregroundStyle(.secondary)
-      }
+      propertySectionHeader(
+        NSLocalizedString(targetTool.title, comment: ""),
+        value: "\(Int(displayedEffectIntensity(for: targetTool, scopeTool: tool))) px"
+      )
       Slider(value: Binding(get: { displayedEffectIntensity(for: targetTool, scopeTool: tool) }, set: { prepareToolPropertyEdit(for: tool); session.setImageEffectIntensity($0) }), in: 2...40, step: 1) { editing in
         if editing { prepareToolPropertyEdit(for: tool); session.beginImageEffectAdjustment() } else { session.endImageEffectAdjustment() }
       }

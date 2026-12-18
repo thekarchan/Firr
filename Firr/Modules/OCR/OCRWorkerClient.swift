@@ -4,23 +4,33 @@ import CoreGraphics
 
 nonisolated enum OCRWorkerClient {
   private static let sensitivePool = OCRWorkerPool(replacesOlderRequests: false)
-  @concurrent static func detectSensitive(image: CGImage) async throws -> SensitiveTextDetection {
-    try Task.checkCancellation()
+
+  private static func prepareRequest(_ request: OCRWorkerRequest, requireFileURL url: URL? = nil) throws -> (executable: URL, arguments: [String], data: Data) {
+    if let url, !url.isFileURL { throw OCRWorkerFailure.unavailable }
     guard let executable = Bundle.main.url(forAuxiliaryExecutable: "FirrOCRWorker") else {
       throw OCRWorkerFailure.unavailable
     }
+    let data = try JSONEncoder().encode(request)
+    guard data.count <= OCRWorkerWire.maximumRequestBytes else { throw OCRWorkerFailure.invalidRequest }
+    return (executable, ActionTiming.enabled ? ["profile-actions"] : [], data)
+  }
+
+  @concurrent static func detectSensitive(image: CGImage) async throws -> SensitiveTextDetection {
+    try Task.checkCancellation()
     let startedAt = ContinuousClock.now
     defer { ActionTiming.record("privacy.sensitive.worker", from: startedAt) }
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("Firr-sensitive-\(UUID().uuidString).tiff")
     defer { try? FileManager.default.removeItem(at: url) }
     try await OCRService.prepare(image: image, at: url)
-    let request = OCRWorkerRequest(imagePath: url.path, languages: [], parentPID: getpid(), sensitiveText: true)
-    let input = try JSONEncoder().encode(request)
-    guard input.count <= OCRWorkerWire.maximumRequestBytes else { throw OCRWorkerFailure.invalidRequest }
-    let operation = OCRWorkerOperation(executable: executable, arguments: ActionTiming.enabled ? ["profile-actions"] : [], input: input)
-    // Bound model memory to one sensitive worker. Each editor owns its waiter;
+    let prepared = try prepareRequest(OCRWorkerRequest(imagePath: url.path, languages: [], parentPID: getpid(), sensitiveText: true))
+    // Bound model memory to one warm sensitive worker. Each editor owns its waiter;
     // another editor or OCR request cannot silently cancel its privacy review.
-    let response = try await sensitivePool.run(operation, priority: .interactive)
+    let response = try await sensitivePool.runSession(
+      executable: prepared.executable,
+      arguments: prepared.arguments,
+      input: prepared.data,
+      priority: .interactive
+    )
     try Task.checkCancellation()
     return try sensitiveDetection(from: response, size: CGSize(width: image.width, height: image.height))
   }
@@ -49,18 +59,16 @@ nonisolated enum OCRWorkerClient {
                                    lineBreakMode: String? = nil,
                                    priority: OCRWorkerPool.Priority? = nil) async throws -> String {
     try Task.checkCancellation()
-    guard url.isFileURL, let executable = Bundle.main.url(forAuxiliaryExecutable: "FirrOCRWorker") else {
-      throw OCRWorkerFailure.unavailable
-    }
     let startedAt = ContinuousClock.now
     defer { ActionTiming.record("ocr.worker", from: startedAt) }
-    let request = OCRWorkerRequest(imagePath: url.path, languages: languages, parentPID: getpid(), detectBoxes: false, visionOnly: visionOnly, lineBreakMode: lineBreakMode)
-    let data = try JSONEncoder().encode(request)
-    guard data.count <= OCRWorkerWire.maximumRequestBytes else { throw OCRWorkerFailure.invalidRequest }
+    let prepared = try prepareRequest(
+      OCRWorkerRequest(imagePath: url.path, languages: languages, parentPID: getpid(), detectBoxes: false, visionOnly: visionOnly, lineBreakMode: lineBreakMode),
+      requireFileURL: url
+    )
     let response = try await OCRWorkerPool.shared.runSession(
-      executable: executable,
-      arguments: ActionTiming.enabled ? ["profile-actions"] : [],
-      input: data,
+      executable: prepared.executable,
+      arguments: prepared.arguments,
+      input: prepared.data,
       diagnosticsToken: id,
       timeout: .seconds(90),
       priority: priority ?? (interactive ? .interactive : .background)
@@ -87,23 +95,53 @@ nonisolated enum OCRWorkerClient {
 
   @concurrent static func detectBoxes(url: URL) async throws -> [TextBoundingBox] {
     try Task.checkCancellation()
-    guard url.isFileURL, let executable = Bundle.main.url(forAuxiliaryExecutable: "FirrOCRWorker") else {
-      throw OCRWorkerFailure.unavailable
-    }
     let startedAt = ContinuousClock.now
     defer { ActionTiming.record("ocr.worker.boxes", from: startedAt) }
-    let request = OCRWorkerRequest(imagePath: url.path, languages: [], parentPID: getpid(), detectBoxes: true)
-    let data = try JSONEncoder().encode(request)
-    guard data.count <= OCRWorkerWire.maximumRequestBytes else { throw OCRWorkerFailure.invalidRequest }
+    let prepared = try prepareRequest(
+      OCRWorkerRequest(imagePath: url.path, languages: [], parentPID: getpid(), detectBoxes: true),
+      requireFileURL: url
+    )
     let response = try await OCRWorkerPool.shared.runSession(
-      executable: executable,
-      arguments: ActionTiming.enabled ? ["profile-actions"] : [],
-      input: data,
+      executable: prepared.executable,
+      arguments: prepared.arguments,
+      input: prepared.data,
       priority: .boxes
     )
     try Task.checkCancellation()
     return response.boxes ?? []
   }
+}
+
+nonisolated private func withWorkerTimeout(
+  _ timeout: Duration?,
+  operation: @escaping @Sendable () async throws -> OCRWorkerResponse
+) async throws -> OCRWorkerResponse {
+  guard let timeout else { return try await operation() }
+  return try await withThrowingTaskGroup(of: OCRWorkerResponse.self) { group in
+    group.addTask { try await operation() }
+    group.addTask {
+      try await Task.sleep(for: timeout)
+      throw OCRWorkerFailure.timedOut
+    }
+    defer { group.cancelAll() }
+    guard let response = try await group.next() else { throw CancellationError() }
+    return response
+  }
+}
+
+nonisolated private func disableSIGPIPE(on pipe: Pipe) throws {
+  guard fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+  }
+}
+
+nonisolated private func closeWorkerPipes(input: Pipe, output: Pipe, process: Process) {
+  output.fileHandleForReading.readabilityHandler = nil
+  process.terminationHandler = nil
+  try? input.fileHandleForWriting.close()
+  try? input.fileHandleForReading.close()
+  try? output.fileHandleForReading.close()
+  try? output.fileHandleForWriting.close()
 }
 
 /// Process and pipe callbacks may arrive on different queues. All mutable state
@@ -158,17 +196,7 @@ nonisolated final class OCRWorkerOperation: @unchecked Sendable {
   func response() async throws -> OCRWorkerResponse {
     // Start the timeout only after acquiring the pool slot. Cancellation reaps
     // the child before allowing the next request to launch.
-    guard let timeout else { return try await awaitResponse() }
-    return try await withThrowingTaskGroup(of: OCRWorkerResponse.self) { group in
-      group.addTask { try await self.awaitResponse() }
-      group.addTask {
-        try await Task.sleep(for: timeout)
-        throw OCRWorkerFailure.timedOut
-      }
-      defer { group.cancelAll() }
-      guard let response = try await group.next() else { throw CancellationError() }
-      return response
-    }
+    try await withWorkerTimeout(timeout) { try await self.awaitResponse() }
   }
 
   private func awaitResponse() async throws -> OCRWorkerResponse {
@@ -186,9 +214,7 @@ nonisolated final class OCRWorkerOperation: @unchecked Sendable {
     process.terminationHandler = { [self] process in terminated(process.terminationStatus) }
     do {
       // Prevent an early child exit from delivering SIGPIPE to the application.
-      guard fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
-        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-      }
+      try disableSIGPIPE(on: inputPipe)
       try lock.withLock {
         if state.cancelled { throw CancellationError() }
         try process.run()
@@ -266,12 +292,7 @@ nonisolated final class OCRWorkerOperation: @unchecked Sendable {
       return completion
     }
     guard let completion else { return }
-    outputPipe.fileHandleForReading.readabilityHandler = nil
-    process.terminationHandler = nil
-    try? inputPipe.fileHandleForWriting.close()
-    try? inputPipe.fileHandleForReading.close()
-    try? outputPipe.fileHandleForReading.close()
-    try? outputPipe.fileHandleForWriting.close()
+    closeWorkerPipes(input: inputPipe, output: outputPipe, process: process)
     let diagnosticResponse = try? JSONDecoder().decode(OCRWorkerResponse.self, from: completion.output)
     if let pid = completion.pid {
       LocalDiagnostics.shared.processFinished(pid: pid, token: diagnosticsToken, role: .ocrWorker,
@@ -355,17 +376,7 @@ nonisolated final class OCRWorkerSession: @unchecked Sendable {
   }
 
   func send(_ input: Data, timeout: Duration? = nil) async throws -> OCRWorkerResponse {
-    guard let timeout else { return try await awaitFrame(input) }
-    return try await withThrowingTaskGroup(of: OCRWorkerResponse.self) { group in
-      group.addTask { try await self.awaitFrame(input) }
-      group.addTask {
-        try await Task.sleep(for: timeout)
-        throw OCRWorkerFailure.timedOut
-      }
-      defer { group.cancelAll() }
-      guard let response = try await group.next() else { throw CancellationError() }
-      return response
-    }
+    try await withWorkerTimeout(timeout) { try await self.awaitFrame(input) }
   }
 
   private func awaitFrame(_ input: Data) async throws -> OCRWorkerResponse {
@@ -399,23 +410,22 @@ nonisolated final class OCRWorkerSession: @unchecked Sendable {
     if shouldLaunch {
       outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
         guard let self else { return }
-        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
-        let n = Darwin.read(handle.fileDescriptor, &chunk, chunk.count)
-        if n > 0 {
-          self.received(Data(chunk.prefix(n)))
-        } else if n == 0 {
-          self.received(Data())
-        } else if errno != EINTR && errno != EAGAIN {
-          self.ioFailed(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 64 * 1024) { buffer in
+          let n = Darwin.read(handle.fileDescriptor, buffer.baseAddress!, buffer.count)
+          if n > 0 {
+            self.received(Data(bytes: buffer.baseAddress!, count: n))
+          } else if n == 0 {
+            self.received(Data())
+          } else if errno != EINTR && errno != EAGAIN {
+            self.ioFailed(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
+          }
         }
       }
       process.terminationHandler = { [weak self] process in
         self?.terminated(process.terminationStatus)
       }
       do {
-        guard fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
-          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try disableSIGPIPE(on: inputPipe)
         try lock.withLock {
           if state.cancelled { throw CancellationError() }
           try process.run()
@@ -441,18 +451,24 @@ nonisolated final class OCRWorkerSession: @unchecked Sendable {
     }
   }
 
+  private func resolvePendingOnFailure(_ fallbackError: () -> any Error) -> (CheckedContinuation<OCRWorkerResponse, Error>, any Error)? {
+    lock.withLock {
+      state.closed = true
+      guard let cont = state.pendingContinuation else { return nil }
+      state.pendingContinuation = nil
+      if state.cancelled { return (cont, CancellationError()) }
+      if state.activeRequestWasReused && state.buffer.isEmpty {
+        return (cont, OCRWorkerSessionError.staleSession)
+      }
+      return (cont, fallbackError())
+    }
+  }
+
   private func received(_ data: Data) {
     if data.isEmpty {
       outputPipe.fileHandleForReading.readabilityHandler = nil
-      let resolution: (CheckedContinuation<OCRWorkerResponse, Error>, any Error)? = lock.withLock {
-        state.closed = true
-        guard let cont = state.pendingContinuation else { return nil }
-        state.pendingContinuation = nil
-        if state.cancelled { return (cont, CancellationError()) }
-        if state.activeRequestWasReused && state.buffer.isEmpty {
-          return (cont, OCRWorkerSessionError.staleSession)
-        }
-        return (cont, state.exited && state.exitStatus != 0 ? OCRWorkerFailure.exited(state.exitStatus) : OCRWorkerFailure.invalidResponse)
+      let resolution = resolvePendingOnFailure {
+        state.exited && state.exitStatus != 0 ? OCRWorkerFailure.exited(state.exitStatus) : OCRWorkerFailure.invalidResponse
       }
       if let (cont, err) = resolution { cont.resume(throwing: err) }
       return
@@ -509,16 +525,7 @@ nonisolated final class OCRWorkerSession: @unchecked Sendable {
   }
 
   private func ioFailed(_ error: any Error) {
-    let resolution: (CheckedContinuation<OCRWorkerResponse, Error>, any Error)? = lock.withLock {
-      state.closed = true
-      guard let cont = state.pendingContinuation else { return nil }
-      state.pendingContinuation = nil
-      if state.cancelled { return (cont, CancellationError()) }
-      if state.activeRequestWasReused && state.buffer.isEmpty {
-        return (cont, OCRWorkerSessionError.staleSession)
-      }
-      return (cont, error)
-    }
+    let resolution = resolvePendingOnFailure { error }
     stopRunningProcess()
     if let (cont, err) = resolution { cont.resume(throwing: err) }
   }
@@ -607,12 +614,7 @@ nonisolated final class OCRWorkerSession: @unchecked Sendable {
   }
 
   private func cleanupPipes() {
-    outputPipe.fileHandleForReading.readabilityHandler = nil
-    process.terminationHandler = nil
-    try? inputPipe.fileHandleForWriting.close()
-    try? inputPipe.fileHandleForReading.close()
-    try? outputPipe.fileHandleForReading.close()
-    try? outputPipe.fileHandleForWriting.close()
+    closeWorkerPipes(input: inputPipe, output: outputPipe, process: process)
   }
 }
 

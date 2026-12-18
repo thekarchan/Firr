@@ -96,7 +96,7 @@ import Darwin
     let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
     return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys).filter { url in
       let key = url.deletingPathExtension().lastPathComponent
-      guard url.pathExtension == "canvas", key.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { return false }
+      guard url.pathExtension == "canvas", ImageAssetStore.isHexDigest(key) else { return false }
       let values = try url.resourceValues(forKeys: Set(keys))
       return values.isRegularFile == true && values.isSymbolicLink != true
     }
@@ -110,7 +110,7 @@ import Darwin
   }
   private struct Header: Decodable { let version: Int }
   private func location(_ key: String, draft: Bool) throws -> URL {
-    guard (draft && UUID(uuidString: key) != nil) || (!draft && key.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil) else {
+    guard (draft && UUID(uuidString: key) != nil) || (!draft && ImageAssetStore.isHexDigest(key)) else {
       throw ImageAssetStore.Failure.invalidPath
     }
     let folder = root.appending(path: draft ? "Drafts" : "Projects")

@@ -18,27 +18,12 @@ struct PinsView: View {
   var body: some View {
     LazyVStack(spacing: 0) {
       if isDragAndDropEnabled {
-        MultipleSelectionListView(items: items) { prev, item, next, index in
-          HistoryItemView(
-            item: item,
-            previous: prev,
-            next: next,
-            index: index
-          )
-          .draggableItem(item)
-        }
+        historyList(for: items, draggable: true)
         .draggableContainer(
           items: items,
           contentType: PinReorderDrag.contentType,
           dragPreview: { draggedItems in
-            MultipleSelectionListView(items: draggedItems) { prev, item, next, index in
-              HistoryItemView(
-                item: item,
-                previous: prev,
-                next: next,
-                index: index
-              )
-            }
+            historyList(for: draggedItems, draggable: false)
             .background(.regularMaterial)
             .clipShape(SelectionAppearance.none.rect(cornerRadius: Popup.cornerRadius))
           },
@@ -54,17 +39,21 @@ struct PinsView: View {
           }
         )
       } else {
-        MultipleSelectionListView(items: items) { prev, item, next, index in
-          HistoryItemView(
-            item: item,
-            previous: prev,
-            next: next,
-            index: index
-          )
-        }
+        historyList(for: items, draggable: false)
       }
     }
     .excludeFromWindowMovableByBackground()
+  }
+
+  private func historyList(for listItems: [HistoryItemDecorator], draggable: Bool) -> some View {
+    MultipleSelectionListView(items: listItems) { prev, item, next, index in
+      let row = HistoryItemView(item: item, previous: prev, next: next, index: index)
+      if draggable {
+        row.draggableItem(item)
+      } else {
+        row
+      }
+    }
   }
 
   func move(from source: IndexSet, to destination: Int) {

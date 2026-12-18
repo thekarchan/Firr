@@ -1,76 +1,21 @@
 import SwiftUI
 
 struct StorageSettingsPane: View {
-  @Observable
-  class ViewModel {
-    var saveFiles = false {
-      didSet {
-        do {
-          if saveFiles {
-            Preferences[.enabledPasteboardTypes].formUnion(StorageType.files.types)
-          } else {
-            Preferences[.enabledPasteboardTypes].subtract(StorageType.files.types)
-          }
-        }
-      }
-    }
-
-    var saveImages = false {
-      didSet {
-        do {
-          if saveImages {
-            Preferences[.enabledPasteboardTypes].formUnion(StorageType.images.types)
-          } else {
-            Preferences[.enabledPasteboardTypes].subtract(StorageType.images.types)
-          }
-        }
-      }
-    }
-
-    var saveText = false {
-      didSet {
-        do {
-          if saveText {
-            Preferences[.enabledPasteboardTypes].formUnion(StorageType.text.types)
-          } else {
-            Preferences[.enabledPasteboardTypes].subtract(StorageType.text.types)
-          }
-        }
-      }
-    }
-
-    private var observer: Preferences.Observation?
-
-    init() {
-      let types = Preferences[.enabledPasteboardTypes]
-      saveFiles = types.isSuperset(of: StorageType.files.types)
-      saveImages = types.isSuperset(of: StorageType.images.types)
-      saveText = types.isSuperset(of: StorageType.text.types)
-      observer = Preferences.observe(.enabledPasteboardTypes) { [weak self] change in
-        guard let self else { return }
-        self.saveFiles = change.newValue.isSuperset(of: StorageType.files.types)
-        self.saveImages = change.newValue.isSuperset(of: StorageType.images.types)
-        self.saveText = change.newValue.isSuperset(of: StorageType.text.types)
-      }
-    }
-
-    isolated deinit {
-      observer?.invalidate()
-    }
-  }
-
+  @Preference(.enabledPasteboardTypes) private var enabledPasteboardTypes
   @Preference(.size) private var size
   @Preference(.sortBy) private var sortBy
 
-  @State private var viewModel = ViewModel()
   private let services = SettingsServices.shared
 
-  private let sizeFormatter: NumberFormatter = {
-    let formatter = NumberFormatter()
-    formatter.minimum = 1
-    formatter.maximum = 999
-    return formatter
-  }()
+  private func binding(for type: StorageType) -> Binding<Bool> {
+    Binding(
+      get: { enabledPasteboardTypes.isSuperset(of: type.types) },
+      set: { enabled in
+        if enabled { enabledPasteboardTypes.formUnion(type.types) }
+        else { enabledPasteboardTypes.subtract(type.types) }
+      }
+    )
+  }
 
   var body: some View {
     SettingsUI.Container {
@@ -80,18 +25,9 @@ struct StorageSettingsPane: View {
           .font(.headline)
       } content: {
         VStack(alignment: .leading, spacing: 10) {
-          Toggle(
-            isOn: $viewModel.saveFiles,
-            label: { Text("Files", tableName: "StorageSettings") }
-          )
-          Toggle(
-            isOn: $viewModel.saveImages,
-            label: { Text("Images", tableName: "StorageSettings") }
-          )
-          Toggle(
-            isOn: $viewModel.saveText,
-            label: { Text("Text", tableName: "StorageSettings") }
-          )
+          Toggle(isOn: binding(for: .files), label: { Text("Files", tableName: "StorageSettings") })
+          Toggle(isOn: binding(for: .images), label: { Text("Images", tableName: "StorageSettings") })
+          Toggle(isOn: binding(for: .text), label: { Text("Text", tableName: "StorageSettings") })
           Text("SaveDescription", tableName: "StorageSettings")
             .fixedSize(horizontal: false, vertical: true)
             .font(.caption)
@@ -105,23 +41,13 @@ struct StorageSettingsPane: View {
           .font(.headline)
       } content: {
         VStack(alignment: .leading, spacing: 10) {
-          SettingsUI.Row {
-            Text("Size", tableName: "StorageSettings")
-              .help(NSLocalizedString("SizeTooltip", tableName: "StorageSettings", comment: ""))
-          } control: {
-            HStack(spacing: 8) {
-              TextField("", value: $size, formatter: sizeFormatter)
-                .frame(width: 70, height: 24)
-                .multilineTextAlignment(.trailing)
-                .help(NSLocalizedString("SizeTooltip", tableName: "StorageSettings", comment: ""))
-                .accessibilityLabel(Text("Size", tableName: "StorageSettings"))
-              Stepper("", value: $size, in: 1...999)
-                .labelsHidden()
-                .frame(height: 24)
-                .accessibilityLabel(Text("Size", tableName: "StorageSettings"))
-            }
-            .frame(height: 24)
-          }
+          SettingsUI.NumericStepperRow(
+            "Size",
+            tableName: "StorageSettings",
+            tooltip: NSLocalizedString("SizeTooltip", tableName: "StorageSettings", comment: ""),
+            value: $size,
+            range: 1...999
+          )
 
           Divider()
 

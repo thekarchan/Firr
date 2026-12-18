@@ -117,9 +117,7 @@ struct SetupGuideView: View {
           detail: ""
         )
       }
-      .padding(18)
-      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+      .setupCard()
 
       Text("Use the Firr menu bar icon to open history. Press ⌘Q to quit.")
         .font(.callout)
@@ -218,9 +216,7 @@ struct SetupGuideView: View {
         .buttonStyle(TextLinkButtonStyle())
       }
     }
-    .padding(18)
-    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    .setupCard()
   }
 
   private var accessibilityCard: some View {
@@ -256,9 +252,7 @@ struct SetupGuideView: View {
         .buttonStyle(CardActionButtonStyle())
       }
     }
-    .padding(18)
-    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    .setupCard()
   }
 
   private func badge(text: String, color: Color) -> some View {
@@ -293,9 +287,7 @@ struct SetupGuideView: View {
         Divider().opacity(0.4)
         shortcutRow("Recognize region", name: .recognizeRegion)
       }
-      .padding(18)
-      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+      .setupCard()
 
       startupCard
 
@@ -330,9 +322,7 @@ struct SetupGuideView: View {
         .labelsHidden()
         .toggleStyle(.switch)
     }
-    .padding(14)
-    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    .setupCard(padding: 14)
   }
 
   private func shortcutRow(_ title: String, name: HotKeys.Name) -> some View {
@@ -461,5 +451,14 @@ private struct PrimaryNavigationButtonStyle: ButtonStyle {
       .padding(.vertical, 8)
       .background(FirrTheme.accent.opacity(configuration.isPressed ? 0.8 : (isHovered ? 0.9 : 1.0)), in: RoundedRectangle(cornerRadius: 8))
       .onHover { isHovered = $0 }
+  }
+}
+
+private extension View {
+  func setupCard(padding: CGFloat = 18) -> some View {
+    self
+      .padding(padding)
+      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
   }
 }

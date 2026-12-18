@@ -88,23 +88,13 @@ nonisolated enum AnnotationTool: String, CaseIterable, Identifiable, Codable, Se
   var shortTitle: String {
     switch self {
     case .select: "Select"
-    case .arrow: "Arrow"
     case .text: "Text"
-    case .rectangle: "Rounded rectangle"
-    case .circle: "Ellipse"
     case .step: "Step"
-    case .freeDraw: "Free draw"
-    case .line: "Line"
-    case .highlighter: "Highlighter"
-    case .blur: "Blur"
-    case .pixelate: "Pixelate"
-    case .erase: "Erase"
     case .crop: "Crop"
     case .ruler: "Ruler"
     case .ocr: "OCR"
-    case .spotlight: "Spotlight"
     case .eyedropper: "Eyedropper"
-    case .capture: "Add screenshot"
+    default: title
     }
   }
   var tooltip: String {

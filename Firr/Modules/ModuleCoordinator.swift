@@ -286,7 +286,9 @@ import UniformTypeIdentifiers
     }
     if mode == .scrolling {
       isSelecting = true
-      let selection = RegionSelection(displays: displays, cornerStyle: Preferences[.captureCornerStyle]) {
+      let windowFrames = ScreenCaptureService.onScreenWindowFrames(for: displays)
+      let selection = RegionSelection(displays: displays, windowFrames: windowFrames,
+                                      cornerStyle: Preferences[.captureCornerStyle]) {
         ActionTiming.record(inputStartedAt == nil ? "capture.actionToFirstDraw" : "capture.hotkeyToFirstDraw", from: startedAt)
       }
       self.selection = selection
@@ -318,6 +320,7 @@ import UniformTypeIdentifiers
         if hadActiveEditor || self.appendTarget != nil || !self.hiddenWindows.isEmpty {
           try await Task.sleep(for: .milliseconds(100))
         }
+        let windowFrames = ScreenCaptureService.onScreenWindowFrames(for: displays)
         let frozenList = try await ScreenCaptureService.captureDisplays()
         try Task.checkCancellation()
         guard !frozenList.isEmpty else {
@@ -326,11 +329,16 @@ import UniformTypeIdentifiers
         }
         let frozenMap = Dictionary(uniqueKeysWithValues: frozenList.map { ($0.0.id, $0.1) })
         let selection = RegionSelection(displays: displays, frozenImages: frozenMap,
+                                        windowFrames: windowFrames,
                                         cornerStyle: Preferences[.captureCornerStyle]) {
           ActionTiming.record(inputStartedAt == nil ? "capture.actionToFirstDraw" : "capture.hotkeyToFirstDraw", from: startedAt)
         }
         self.selection = selection
+        let subRegionTask = Task.detached(priority: .userInitiated) {
+          ScreenCaptureService.detectSubRegions(in: frozenMap, displays: displays)
+        }
         selection.show { [weak self] result in
+          subRegionTask.cancel()
           guard let self else { return }
           self.selection = nil
           self.isSelecting = false
@@ -338,13 +346,19 @@ import UniformTypeIdentifiers
             self.restoreCaptureWindows(); self.captureKind = nil; return
           }
           self.lastRegion = result.region
-          self.performCapture(kind, scale: plan.scale, requiresLiveCapture: false) {
+          let cornerOverride: CaptureCornerOverride = result.matchedCornerRadius.map { .fixedPoints($0) } ?? .preferenceDefault
+          self.performCapture(kind, scale: plan.scale, requiresLiveCapture: false, cornerOverride: cornerOverride) {
             guard displays == ScreenCaptureService.displays else { throw ScreenCaptureService.Failure.displayChanged }
             if let composed = ScreenCaptureService.compose(plan: plan, from: frozenMap) {
               return composed
             }
             return try await ScreenCaptureService.capture(plan: plan, excluding: result.excludedWindows)
           }
+        }
+        Task { [weak selection] in
+          let subRegions = await subRegionTask.value
+          guard !Task.isCancelled else { return }
+          selection?.setDetectedSubRegions(subRegions)
         }
       } catch {
         self.restoreCaptureWindows(); self.captureKind = nil; self.isSelecting = false
@@ -353,7 +367,13 @@ import UniformTypeIdentifiers
     }
   }
 
+  private enum CaptureCornerOverride {
+    case preferenceDefault
+    case fixedPoints(CGFloat)
+  }
+
   private func performCapture(_ kind: CaptureKind, scale: CGFloat? = nil, requiresLiveCapture: Bool = true,
+                              cornerOverride: CaptureCornerOverride = .preferenceDefault,
                               operation: @escaping @MainActor () async throws -> CGImage) {
     let startedAt = ContinuousClock.now
     isCapturing = true
@@ -381,8 +401,14 @@ import UniformTypeIdentifiers
           return
         }
         let resolvedScale = scale ?? ScreenCaptureService.displays.first?.scale ?? 2
-        let cornerRadius = Preferences[.captureCornerStyle] == .rounded
-          ? CaptureCornerStyle.pixelRadius(for: resolvedScale) : nil
+        let cornerRadius: CGFloat?
+        switch cornerOverride {
+        case .preferenceDefault:
+          cornerRadius = Preferences[.captureCornerStyle] == .rounded
+            ? CaptureCornerStyle.pixelRadius(for: resolvedScale) : nil
+        case .fixedPoints(let points):
+          cornerRadius = points > 0 ? min(64, (points * resolvedScale).rounded()) : nil
+        }
         let session = AnnotationSession(image: image, initialCornerRadius: cornerRadius,
                                         styleDefaults: AnnotationToolStyleDefaults(persistent: true))
         let publishedImage = cornerRadius == nil ? image : try AnnotationRenderer().render(session: session)

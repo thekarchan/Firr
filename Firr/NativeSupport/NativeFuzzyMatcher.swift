@@ -33,6 +33,7 @@ nonisolated struct NativeFuzzyMatcher {
     let asciiBytes: [UInt8]
     let asciiAlphabet: [UInt64]
     let asciiUniqueCounts: [(byte: UInt8, count: Int)]
+    let unicodeUniqueCounts: [(character: Character, count: Int)]
     let longSymbols: [Character: Int]
     let longQuery: [Int]
     let longASCIISymbols: [Int]
@@ -50,6 +51,7 @@ nonisolated struct NativeFuzzyMatcher {
     var asciiBytes: [UInt8] = []
     var asciiAlphabet: [UInt64] = []
     var asciiUniqueCounts: [(byte: UInt8, count: Int)] = []
+    var unicodeUniqueCounts: [(character: Character, count: Int)] = []
     var alphabet: [Character: UInt64] = [:]
 
     if isASCII {
@@ -76,9 +78,13 @@ nonisolated struct NativeFuzzyMatcher {
     if characters.count <= 63 {
       let n = characters.count
       alphabet.reserveCapacity(n)
+      var charCounts: [Character: Int] = [:]
+      charCounts.reserveCapacity(n)
       for (index, character) in characters.enumerated() {
         alphabet[character, default: 0] |= 1 << (n - index - 1)
+        charCounts[character, default: 0] += 1
       }
+      unicodeUniqueCounts = charCounts.map { ($0.key, $0.value) }
     }
 
     var longSymbols: [Character: Int] = [:]
@@ -111,6 +117,7 @@ nonisolated struct NativeFuzzyMatcher {
       asciiBytes: asciiBytes,
       asciiAlphabet: asciiAlphabet,
       asciiUniqueCounts: asciiUniqueCounts,
+      unicodeUniqueCounts: unicodeUniqueCounts,
       longSymbols: longSymbols,
       longQuery: longQuery,
       longASCIISymbols: longASCIISymbols
@@ -325,17 +332,7 @@ nonisolated struct NativeFuzzyMatcher {
             }
           }
         }
-        var result: [ClosedRange<Int>] = [], start: Int?
-        for index in 0..<count {
-          if mask[index] != 0 {
-            if start == nil { start = index }
-          } else if let first = start {
-            result.append(first...(index - 1))
-            start = nil
-          }
-        }
-        if let start { result.append(start...(count - 1)) }
-        return (best, result)
+        return (best, coalesceRanges(count: count) { mask[$0] != 0 })
       }
     }
   }
@@ -418,77 +415,102 @@ nonisolated struct NativeFuzzyMatcher {
       let score = bestVal / denominator
       guard score <= threshold else { return nil }
 
-      var result: [ClosedRange<Int>] = [], start: Int?
-      for i in 0..<count {
-        if symTable[Int(Self.asciiLower(buf[i]))] != 0 {
-          if start == nil { start = i }
-        } else if let first = start {
-          result.append(first...(i - 1))
-          start = nil
-        }
-      }
-      if let start { result.append(start...(count - 1)) }
-      return (score, result)
+      return (score, coalesceRanges(count: count) { symTable[Int(Self.asciiLower(buf[$0]))] != 0 })
     }
+  }
+
+  @inline(__always)
+  private func coalesceRanges(count: Int, isMatched: (Int) -> Bool) -> [ClosedRange<Int>] {
+    var result: [ClosedRange<Int>] = [], start: Int?
+    for index in 0..<count {
+      if isMatched(index) {
+        if start == nil { start = index }
+      } else if let first = start {
+        result.append(first...(index - 1))
+        start = nil
+      }
+    }
+    if let start { result.append(start...(count - 1)) }
+    return result
   }
 
   private func bitapUnicode(_ pattern: Pattern, text: [Character]) -> (score: Double, ranges: [ClosedRange<Int>])? {
     let count = text.count, length = pattern.length
+    let maxPos = max(0, Int((threshold * 100.0).rounded(.down)))
+    let maxErrors = Int((threshold * Double(length)).rounded(.down))
+    let windowEnd = min(count, maxPos + length)
+
+    var present = Set<Character>(minimumCapacity: min(windowEnd, 64))
+    for i in 0..<windowEnd { present.insert(text[i]) }
+    var missing = 0
+    for entry in pattern.unicodeUniqueCounts where !present.contains(entry.character) {
+      missing += entry.count
+      if missing > maxErrors { return nil }
+    }
+
     func score(_ errors: Int, _ position: Int) -> Double { Double(errors) / Double(length) + Double(position) / 100 }
-    var limit = threshold, mask = [Bool](repeating: false, count: count)
+    var limit = threshold
     var cursor = 0
-    while cursor + length <= count {
+    let exactLimit = min(count, windowEnd)
+    while cursor + length <= exactLimit {
       if text[cursor..<(cursor + length)].elementsEqual(pattern.characters) {
         limit = min(limit, score(0, cursor))
-        for index in cursor..<(cursor + length) { mask[index] = true }
         cursor += length
       } else { cursor += 1 }
     }
-    var previous: [UInt64] = [], maximum = length + count, best: Double?
-    for errors in 0..<length {
-      var low = 0, middle = maximum
-      while low < middle {
-        if score(errors, middle) <= limit { low = middle } else { maximum = middle }
-        middle = (maximum - low) / 2 + low
-      }
-      maximum = middle
-      let finish = min(middle, count) + length
-      var bits = [UInt64](repeating: 0, count: finish + 2)
-      bits[finish + 1] = (1 << errors) - 1
-      if finish >= 1 {
-        for offset in stride(from: finish, through: 1, by: -1) {
-          let position = offset - 1
-          let character = position < count ? pattern.alphabet[text[position], default: 0] : 0
-          if character != 0 { mask[position] = true }
-          bits[offset] = ((bits[offset + 1] << 1) | 1) & character
-          if errors > 0 {
-            bits[offset] |= (((previous[offset + 1] | previous[offset]) << 1) | 1) | previous[offset + 1]
+
+    let maxBuf = windowEnd + length + 2
+    var best: Double?
+    var maximum = length + count
+    withUnsafeTemporaryAllocation(of: UInt64.self, capacity: maxBuf) { bufA in
+      withUnsafeTemporaryAllocation(of: UInt64.self, capacity: maxBuf) { bufB in
+        var previous = bufA
+        var bits = bufB
+        for errors in 0..<length {
+          var low = 0, middle = maximum
+          while low < middle {
+            if score(errors, middle) <= limit { low = middle } else { maximum = middle }
+            middle = (maximum - low) / 2 + low
           }
-          if bits[offset] & pattern.mask != 0 {
-            let candidate = score(errors, position)
-            if candidate <= limit {
-              limit = candidate
-              best = candidate
-              if position == 0 { break }
+          maximum = middle
+          let finish = min(middle, count) + length
+          bits[finish + 1] = (1 << errors) - 1
+          if finish >= 1 {
+            for offset in stride(from: finish, through: 1, by: -1) {
+              let position = offset - 1
+              let character = position < count ? pattern.alphabet[text[position], default: 0] : 0
+              bits[offset] = ((bits[offset + 1] << 1) | 1) & character
+              if errors > 0 {
+                bits[offset] |= (((previous[offset + 1] | previous[offset]) << 1) | 1) | previous[offset + 1]
+              }
+              if bits[offset] & pattern.mask != 0 {
+                let candidate = score(errors, position)
+                if candidate <= limit {
+                  limit = candidate
+                  best = candidate
+                  if position == 0 { break }
+                }
+              }
             }
           }
+          if score(errors + 1, 0) > limit { break }
+          swap(&previous, &bits)
         }
       }
-      if score(errors + 1, 0) > limit { break }
-      previous = bits
     }
     guard let best else { return nil }
-    return (best, ranges(mask))
-  }
-
-  private func ranges(_ mask: [Bool]) -> [ClosedRange<Int>] {
-    var result: [ClosedRange<Int>] = [], start: Int?
-    for index in mask.indices {
-      if mask[index] { if start == nil { start = index } }
-      else if let first = start { result.append(first...(index - 1)); start = nil }
+    var mask = [Bool](repeating: false, count: count)
+    for i in 0..<windowEnd where pattern.alphabet[text[i]] != nil { mask[i] = true }
+    if count > windowEnd {
+      var c = max(0, windowEnd - length + 1)
+      while c + length <= count {
+        if text[c..<(c + length)].elementsEqual(pattern.characters) {
+          for j in c..<(c + length) { mask[j] = true }
+          c += length
+        } else { c += 1 }
+      }
     }
-    if let start { result.append(start...(mask.count - 1)) }
-    return result
+    return (best, coalesceRanges(count: count) { mask[$0] })
   }
 
   /// Avoid overflowing a machine-word bit mask for long Unicode queries.
@@ -514,6 +536,6 @@ nonisolated struct NativeFuzzyMatcher {
     }
     let score = (previous.dropFirst().min() ?? denominator) / denominator
     guard score <= threshold else { return nil }
-    return (score, ranges(input.map { $0 != 0 }))
+    return (score, coalesceRanges(count: input.count) { input[$0] != 0 })
   }
 }

@@ -429,13 +429,21 @@ nonisolated enum SensitiveTextDetector {
 
   static func cachedTranscript(for image: CGImage) -> String? {
     guard let signature = imageSignature(image) else { return nil }
-    return transcriptCache.withLock { entries in
+    return cachedTranscript(forSignature: signature)
+  }
+
+  private static func cachedTranscript(forSignature signature: UInt64) -> String? {
+    transcriptCache.withLock { entries in
       entries.last(where: { $0.signature == signature })?.transcript
     }
   }
 
   static func cacheTranscript(_ transcript: String, for image: CGImage) {
     guard let signature = imageSignature(image) else { return }
+    cacheTranscript(transcript, forSignature: signature)
+  }
+
+  private static func cacheTranscript(_ transcript: String, forSignature signature: UInt64) {
     transcriptCache.withLock { entries in
       entries.removeAll { $0.signature == signature }
       if entries.count >= 8 { entries.removeFirst(entries.count - 7) }
@@ -443,9 +451,9 @@ nonisolated enum SensitiveTextDetector {
     }
   }
 
-  private static func imageSignature(_ image: CGImage) -> UInt64? {
+  private static func imageSignature(_ image: CGImage, data: CFData? = nil) -> UInt64? {
     guard image.width > 0, image.height > 0,
-          let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
+          let data = data ?? image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
     let length = CFDataGetLength(data)
     guard length > 0 else { return nil }
     var hash: UInt64 = 14_695_981_039_346_656_037
@@ -468,16 +476,23 @@ nonisolated enum SensitiveTextDetector {
   }
 
   static func isUniform(_ image: CGImage) throws -> Bool {
+    try isUniform(image, data: image.dataProvider?.data)
+  }
+
+  private static func isUniform(_ image: CGImage, data: CFData?) throws -> Bool {
     guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
           image.colorSpace?.model == .rgb, image.width > 0, image.height > 0,
-          let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+          let data, let bytes = CFDataGetBytePtr(data),
           image.bytesPerRow >= image.width * 4,
           CFDataGetLength(data) >= image.bytesPerRow * image.height else { return false }
+    let firstPixel = UnsafeRawPointer(bytes).loadUnaligned(as: UInt32.self)
     for y in 0..<image.height {
       try Task.checkCancellation()
       let row = bytes.advanced(by: y * image.bytesPerRow)
       if y == 0 {
-        for x in 1..<image.width where memcmp(bytes, row.advanced(by: x * 4), 4) != 0 { return false }
+        for x in 1..<image.width {
+          if UnsafeRawPointer(row.advanced(by: x * 4)).loadUnaligned(as: UInt32.self) != firstPixel { return false }
+        }
       } else if memcmp(bytes, row, image.width * 4) != 0 { return false }
     }
     return true
@@ -492,7 +507,8 @@ nonisolated enum SensitiveTextDetector {
   @concurrent private static func recognizeTranscript(image: CGImage, existingTranscript: String?,
                                                       timings: inout [String: Double]) async throws -> TranscriptStageResult {
     let blankStart = ContinuousClock.now
-    let uniform = try isUniform(image)
+    let pixelData = image.dataProvider?.data
+    let uniform = try isUniform(image, data: pixelData)
     timings["blankCheck"] = ActionTiming.milliseconds(since: blankStart)
     if uniform {
       return .init(transcript: "", fromLiveText: true, isUniform: true)
@@ -501,7 +517,8 @@ nonisolated enum SensitiveTextDetector {
       timings["liveTextReused"] = 0
       return .init(transcript: existingTranscript, fromLiveText: true, isUniform: false)
     }
-    if let cached = cachedTranscript(for: image) {
+    let signature = imageSignature(image, data: pixelData)
+    if let signature, let cached = cachedTranscript(forSignature: signature) {
       timings["liveTextReused"] = 0
       return .init(transcript: cached, fromLiveText: true, isUniform: false)
     }
@@ -516,7 +533,7 @@ nonisolated enum SensitiveTextDetector {
       let analysis = try await analyzer.analyze(image, orientation: .up, configuration: configuration)
       try Task.checkCancellation()
       let transcript = analysis.transcript
-      cacheTranscript(transcript, for: image)
+      if let signature { cacheTranscript(transcript, forSignature: signature) }
       let elapsed = ActionTiming.milliseconds(since: liveStart)
       timings["liveText"] = elapsed
       ActionTiming.record("privacy.sensitive.liveText", from: liveStart)

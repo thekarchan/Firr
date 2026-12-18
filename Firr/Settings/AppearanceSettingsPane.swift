@@ -90,20 +90,6 @@ struct AppearanceSettingsPane: View {
 
   @State private var screens = NSScreen.screens
 
-  private let imageHeightFormatter: NumberFormatter = {
-    let formatter = NumberFormatter()
-    formatter.minimum = 1
-    formatter.maximum = 200
-    return formatter
-  }()
-
-  private let previewDelayFormatter: NumberFormatter = {
-    let formatter = NumberFormatter()
-    formatter.minimum = 200
-    formatter.maximum = 100_000
-    return formatter
-  }()
-
   private var languageBinding: Binding<String> {
     Binding(
       get: { appLanguage },
@@ -259,23 +245,13 @@ struct AppearanceSettingsPane: View {
           .font(.headline)
       } content: {
         VStack(alignment: .leading, spacing: 10) {
-          SettingsUI.Row {
-            Text("ImageHeight", tableName: "AppearanceSettings")
-              .help(NSLocalizedString("ImageHeightTooltip", tableName: "AppearanceSettings", comment: ""))
-          } control: {
-            HStack(spacing: 8) {
-              TextField("", value: $imageHeight, formatter: imageHeightFormatter)
-                .frame(width: 70, height: 24)
-                .multilineTextAlignment(.trailing)
-                .help(NSLocalizedString("ImageHeightTooltip", tableName: "AppearanceSettings", comment: ""))
-                .accessibilityLabel(Text("ImageHeight", tableName: "AppearanceSettings"))
-              Stepper("", value: $imageHeight, in: 1...200)
-                .labelsHidden()
-                .frame(height: 24)
-                .accessibilityLabel(Text("ImageHeight", tableName: "AppearanceSettings"))
-            }
-            .frame(height: 24)
-          }
+          SettingsUI.NumericStepperRow(
+            "ImageHeight",
+            tableName: "AppearanceSettings",
+            tooltip: NSLocalizedString("ImageHeightTooltip", tableName: "AppearanceSettings", comment: ""),
+            value: $imageHeight,
+            range: 1...200
+          )
 
           Divider()
 
@@ -324,23 +300,15 @@ struct AppearanceSettingsPane: View {
 
           Divider()
 
-          SettingsUI.Row {
-            Text("PreviewDelay", tableName: "AppearanceSettings")
-              .help(Self.previewDelayTooltip)
-          } control: {
-            HStack(spacing: 8) {
-              TextField("", value: $previewDelay, formatter: previewDelayFormatter)
-                .frame(width: 70, height: 24)
-                .multilineTextAlignment(.trailing)
-                .help(Self.previewDelayTooltip)
-                .accessibilityLabel(Text("PreviewDelay", tableName: "AppearanceSettings"))
-              Stepper("", value: $previewDelay, in: 50...100_000, step: 50)
-                .labelsHidden()
-                .frame(height: 24)
-                .accessibilityLabel(Text("PreviewDelay", tableName: "AppearanceSettings"))
-            }
-            .frame(height: 24)
-          }
+          SettingsUI.NumericStepperRow(
+            "PreviewDelay",
+            tableName: "AppearanceSettings",
+            tooltip: Self.previewDelayTooltip,
+            value: $previewDelay,
+            range: 50...100_000,
+            formatterRange: 200...100_000,
+            step: 50
+          )
           .disabled(!openPreviewAutomatically)
         }
       }

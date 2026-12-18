@@ -111,9 +111,7 @@ import UniformTypeIdentifiers
       return image
     }
     guard geometry.crop.width >= 1, geometry.crop.height >= 1,
-          let context = CGContext(data: nil, width: Int(geometry.size.width), height: Int(geometry.size.height), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: Self.sRGBColorSpace,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.cannotRender }
+          let context = CGContext.makeSRGB(width: Int(geometry.size.width), height: Int(geometry.size.height)) else { throw Failure.cannotRender }
     context.translateBy(x: 0, y: geometry.size.height)
     context.scaleBy(x: 1, y: -1)
     try drawOutput(image: image, document: document, in: context, images: images,
@@ -144,8 +142,10 @@ import UniformTypeIdentifiers
     if cachedSource !== image { patches.removeAll(); cachedSource = image }
     // The layered path does not call draw(image:marks:in:), which otherwise
     // releases removed effect patches. Undo/deletion must release those too.
-    let markIDs = Set(document.marks.map(\.id))
-    patches = patches.filter { markIDs.contains($0.key) }
+    if !patches.isEmpty {
+      let markIDs = Set(document.marks.map(\.id))
+      patches = patches.filter { markIDs.contains($0.key) }
+    }
     context.saveGState()
     defer { context.restoreGState() }
     if let background = document.background {
@@ -410,8 +410,10 @@ import UniformTypeIdentifiers
                   strokedSpotlightIDs: &strokedSpotlightIDs, cornerRadius: cornerRadius)
     try drawSolidRedactions(marks, image: image, in: context)
     // Undo removes patches too; redo recomputes them from the immutable source.
-    let ids = Set(marks.map(\.id))
-    patches = patches.filter { ids.contains($0.key) }
+    if !patches.isEmpty {
+      let ids = Set(marks.map(\.id))
+      patches = patches.filter { ids.contains($0.key) }
+    }
   }
 
   private struct SpotlightGeometry {
@@ -420,11 +422,38 @@ import UniformTypeIdentifiers
     let spotlights: [AnnotationMark]
   }
 
+  private struct SpotlightGeometryKey: Equatable {
+    let id: UUID
+    let points: [CGPoint]
+    let rotation: Double
+    let roundedCorners: Bool?
+    let spotlightShape: AnnotationSpotlightShape?
+    let spotlightMagnificationPercent: Int?
+  }
+
+  private var spotlightGeometryCache: (keys: [SpotlightGeometryKey], geometry: SpotlightGeometry)?
+
   /// Unite openings before clipping so overlapping regions and antialiased edges stay undimmed.
   private func spotlightGeometry(for marks: [AnnotationMark]) -> SpotlightGeometry? {
     var seen = Set<UUID>()
     let spotlights = marks.filter { $0.tool == .spotlight && $0.rect.width >= 1 && $0.rect.height >= 1 && seen.insert($0.id).inserted }
-    guard !spotlights.isEmpty else { return nil }
+    guard !spotlights.isEmpty else {
+      spotlightGeometryCache = nil
+      return nil
+    }
+    let keys = spotlights.map {
+      SpotlightGeometryKey(
+        id: $0.id,
+        points: $0.points,
+        rotation: $0.rotation,
+        roundedCorners: $0.roundedCorners,
+        spotlightShape: $0.spotlightShape,
+        spotlightMagnificationPercent: $0.spotlightMagnificationPercent
+      )
+    }
+    if let cached = spotlightGeometryCache, cached.keys == keys {
+      return SpotlightGeometry(opening: cached.geometry.opening, outlines: cached.geometry.outlines, spotlights: spotlights)
+    }
     var opening: CGPath?
     var outlines: [UUID: CGPath] = [:]
     for mark in spotlights {
@@ -435,7 +464,19 @@ import UniformTypeIdentifiers
       opening = opening.map { $0.union(transformed) } ?? transformed.normalized()
     }
     guard let opening else { return nil }
-    return SpotlightGeometry(opening: opening, outlines: outlines, spotlights: spotlights)
+    let geometry = SpotlightGeometry(opening: opening, outlines: outlines, spotlights: spotlights)
+    spotlightGeometryCache = (keys, geometry)
+    return geometry
+  }
+
+  private func clipToRotatedContentMask(of mark: AnnotationMark, in context: CGContext) {
+    guard let contentMask = mark.contentMask else { return }
+    let center = mark.rotationCenter
+    let transform = CGAffineTransform(translationX: center.x, y: center.y)
+      .rotated(by: CGFloat(mark.rotation * .pi / 180)).translatedBy(x: -center.x, y: -center.y)
+    context.concatenate(transform)
+    contentMask.clip(to: mark.contentMaskFrame, in: context)
+    context.concatenate(transform.inverted())
   }
 
   private func drawSpotlightMask(spotlights: [AnnotationMark], opening: CGPath, bounds: CGRect, in context: CGContext) {
@@ -448,12 +489,7 @@ import UniformTypeIdentifiers
     // A spotlight's shade covers the canvas, including areas outside its outline.
     // Region deletion must remove that shade as well as its border.
     for mark in spotlights where mark.contentMask != nil {
-      let center = mark.rotationCenter
-      let transform = CGAffineTransform(translationX: center.x, y: center.y)
-        .rotated(by: CGFloat(mark.rotation * .pi / 180)).translatedBy(x: -center.x, y: -center.y)
-      context.concatenate(transform)
-      mark.contentMask?.clip(to: mark.contentMaskFrame, in: context)
-      context.concatenate(transform.inverted())
+      clipToRotatedContentMask(of: mark, in: context)
     }
     // Keep source transparency; the overlay changes color without creating opaque canvas pixels.
     context.setBlendMode(.sourceAtop)
@@ -464,12 +500,7 @@ import UniformTypeIdentifiers
   private func drawSpotlightStroke(mark: AnnotationMark, path: CGPath, in context: CGContext) {
     context.saveGState()
     defer { context.restoreGState() }
-    let center = mark.rotationCenter
-    let transform = CGAffineTransform(translationX: center.x, y: center.y)
-      .rotated(by: CGFloat(mark.rotation * .pi / 180)).translatedBy(x: -center.x, y: -center.y)
-    context.concatenate(transform)
-    mark.contentMask?.clip(to: mark.contentMaskFrame, in: context)
-    context.concatenate(transform.inverted())
+    clipToRotatedContentMask(of: mark, in: context)
     // Draw strokes after the mask so their chosen color remains undimmed.
     context.setBlendMode(.normal)
     context.setLineJoin(.round)
@@ -729,9 +760,8 @@ import UniformTypeIdentifiers
     let w = image.width, h = image.height
     guard w > 0, h > 0 else { return nil }
     let bytesPerRow = w * 4
-    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-    guard let srcContext = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: sRGBColorSpace, bitmapInfo: bitmapInfo),
-          let dstContext = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: sRGBColorSpace, bitmapInfo: bitmapInfo),
+    guard let srcContext = CGContext.makeSRGB(width: w, height: h, bytesPerRow: bytesPerRow, bigEndian: true),
+          let dstContext = CGContext.makeSRGB(width: w, height: h, bytesPerRow: bytesPerRow, bigEndian: true),
           let srcData = srcContext.data, let dstData = dstContext.data else { return nil }
     srcContext.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
     let rawKernel = max(3, Int(round(radius * 2)))
@@ -759,8 +789,7 @@ import UniformTypeIdentifiers
     let w = cropped.width, h = cropped.height
     guard w > 0, h > 0 else { return nil }
     let bytesPerRow = w * 4
-    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: sRGBColorSpace, bitmapInfo: bitmapInfo),
+    guard let context = CGContext.makeSRGB(width: w, height: h, bytesPerRow: bytesPerRow, bigEndian: true),
           let data = context.data else { return nil }
     context.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
     let bytes = data.assumingMemoryBound(to: UInt8.self)
@@ -838,9 +867,7 @@ import UniformTypeIdentifiers
   private func applyRegionPatch(_ patch: CGImage, input: ImageRepairEngine.Request) throws -> CGImage {
     let image = input.image, region = input.region
     let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-    guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-        bytesPerRow: 0, space: Self.sRGBColorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.cannotRender }
+    guard let context = CGContext.makeSRGB(width: image.width, height: image.height) else { throw Failure.cannotRender }
     context.translateBy(x: 0, y: CGFloat(image.height)); context.scaleBy(x: 1, y: -1)
     context.setBlendMode(.copy)
     drawImage(image, in: bounds, context: context)
@@ -858,8 +885,7 @@ import UniformTypeIdentifiers
   static func compose(layers: [CanvasImageLayer], images: [UUID: CGImage], size: CGSize, extensionFills: [CanvasExtensionFill] = [],
                       background: AnnotationColor? = nil, cornerRadius: CGFloat = 0) throws -> CGImage {
     try validateSize(size)
-    guard let context = CGContext(data: nil, width: Int(ceil(size.width)), height: Int(ceil(size.height)), bitsPerComponent: 8,
-      bytesPerRow: 0, space: sRGBColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.cannotRender }
+    guard let context = CGContext.makeSRGB(width: Int(ceil(size.width)), height: Int(ceil(size.height))) else { throw Failure.cannotRender }
     context.translateBy(x: 0, y: CGFloat(context.height)); context.scaleBy(x: 1, y: -1)
     drawCanvasExtensionFills(extensionFills, background: background, in: context)
     for layer in layers {

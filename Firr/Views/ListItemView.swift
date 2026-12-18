@@ -46,7 +46,6 @@ struct ListItemView<Title: View, ID: Hashable>: View {
   @ViewBuilder var title: () -> Title
 
   @Preference(.showApplicationIcons) private var showIcons
-  @Environment(AppState.self) private var appState
   @Environment(ModifierFlags.self) private var modifierFlags
 
   // Use the same selection number for the visible badge and accessibility value.

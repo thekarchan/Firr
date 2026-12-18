@@ -104,7 +104,7 @@ import ImageIO
     if request.sensitiveText == true {
       let url = URL(fileURLWithPath: request.imagePath)
       guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw OCRWorkerFailure.invalidRequest }
+        let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { throw OCRWorkerFailure.invalidRequest }
       let result = try await SensitiveTextDetector.detect(image: image)
       let regions = result.candidates.map { candidate in
         SensitiveTextRegion(box: .init(x: candidate.rect.minX, y: candidate.rect.minY,

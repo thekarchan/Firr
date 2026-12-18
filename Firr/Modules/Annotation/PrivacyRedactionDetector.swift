@@ -1,6 +1,29 @@
 import CoreGraphics
 import Vision
 
+nonisolated extension CGContext {
+  private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
+  static func makeSRGB(
+    width: Int,
+    height: Int,
+    bytesPerRow: Int = 0,
+    bigEndian: Bool = false
+  ) -> CGContext? {
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+      | (bigEndian ? CGBitmapInfo.byteOrder32Big.rawValue : 0)
+    return CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: bytesPerRow,
+      space: sRGBColorSpace,
+      bitmapInfo: bitmapInfo
+    )
+  }
+}
+
 nonisolated enum PrivacyRedactionKind: String, CaseIterable, Sendable {
   case faces, avatars, sensitiveText
   var emptyResultMessage: String {
@@ -47,26 +70,50 @@ actor PrivacyRedactionDetector {
   /// Only visit text/bubble boxes on the candidate's rows. Exact geometry
   /// predicates still decide matches, so indexing cannot remove a valid box.
   nonisolated private struct RowIndex {
-    let rects: [CGRect]
+    private(set) var rects: [CGRect] = []
     private var rows: [Int: [Int]] = [:]
     private static let rowHeight: CGFloat = 128
 
-    init(_ rects: [CGRect]) {
-      self.rects = rects
-      for (index, rect) in rects.enumerated() where !rect.isNull && !rect.isEmpty {
-        for row in Self.row(rect.minY)...Self.row(rect.maxY) { rows[row, default: []].append(index) }
-      }
+    init(_ rects: [CGRect] = []) {
+      self.rects.reserveCapacity(rects.count)
+      for rect in rects { insert(rect) }
+    }
+
+    mutating func insert(_ rect: CGRect) {
+      let index = rects.count
+      rects.append(rect)
+      guard !rect.isNull && !rect.isEmpty else { return }
+      for row in Self.row(rect.minY)...Self.row(rect.maxY) { rows[row, default: []].append(index) }
     }
 
     private static func row(_ y: CGFloat) -> Int { Int(floor(y / rowHeight)) }
 
     func near(_ rect: CGRect) -> [CGRect] {
+      let minRow = Self.row(rect.minY), maxRow = Self.row(rect.maxY)
+      if minRow == maxRow {
+        return (rows[minRow] ?? []).map { rects[$0] }
+      }
       var visited = Set<Int>()
       var result: [CGRect] = []
-      for row in Self.row(rect.minY)...Self.row(rect.maxY) {
+      for row in minRow...maxRow {
         for index in rows[row] ?? [] where visited.insert(index).inserted { result.append(rects[index]) }
       }
       return result
+    }
+
+    func containsNear(_ rect: CGRect, where predicate: (CGRect) -> Bool) -> Bool {
+      let minRow = Self.row(rect.minY), maxRow = Self.row(rect.maxY)
+      if minRow == maxRow {
+        for index in rows[minRow] ?? [] where predicate(rects[index]) { return true }
+        return false
+      }
+      var visited = Set<Int>()
+      for row in minRow...maxRow {
+        for index in rows[row] ?? [] where visited.insert(index).inserted {
+          if predicate(rects[index]) { return true }
+        }
+      }
+      return false
     }
   }
 
@@ -126,8 +173,8 @@ actor PrivacyRedactionDetector {
         let stripSize = area.size
         // RGB components retain equally bright color boundaries. Edge and
         // contour components fill in low-contrast and card/wallpaper outlines.
-        let components = try Self.colorComponents(input) + Self.edgeComponents(input) +
-          Self.highContrastEdgeComponents(input) + Self.contourComponents(input)
+        let components = try Self.colorComponents(input) + Self.dualEdgeComponents(input) +
+          Self.contourComponents(input)
         // A uniform strip has no message or avatar boundaries for OCR to support.
         guard !needsStrips || !components.isEmpty else { return }
         contours += components.compactMap { rect in
@@ -249,9 +296,7 @@ actor PrivacyRedactionDetector {
   nonisolated private static func colorComponents(_ image: CGImage) throws -> [CGRect] {
     let factor = min(1, 1600 / CGFloat(max(image.width, image.height)))
     let width = max(1, Int(CGFloat(image.width) * factor)), height = max(1, Int(CGFloat(image.height) * factor))
-    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+    guard let context = CGContext.makeSRGB(width: width, height: height, bytesPerRow: width * 4, bigEndian: true),
       let data = context.data else { return [] }
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     let bytes = data.assumingMemoryBound(to: UInt8.self)
@@ -291,27 +336,43 @@ actor PrivacyRedactionDetector {
     return rects
   }
 
-  nonisolated private static func edgeComponents(_ image: CGImage, gradientThreshold: Int = 2) throws -> [CGRect] {
+  nonisolated private static func dualEdgeComponents(_ image: CGImage) throws -> [CGRect] {
     let factor = min(1, 2048 / CGFloat(max(image.width, image.height)))
     let width = max(1, Int(CGFloat(image.width) * factor)), height = max(1, Int(CGFloat(image.height) * factor))
-    guard width > 1, height > 1, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue), let data = context.data else { return [] }
+    guard width > 1, height > 1,
+      let context = CGContext.makeSRGB(width: width, height: height, bytesPerRow: width * 4, bigEndian: true),
+      let data = context.data else { return [] }
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     let bytes = data.assumingMemoryBound(to: UInt8.self)
-    var edges = [Bool](repeating: false, count: width * height)
+    var lowEdges = [Bool](repeating: false, count: width * height)
+    var highEdges = [Bool](repeating: false, count: width * height)
+    let rowStride = width * 4
     for y in 1..<height {
       try Task.checkCancellation()
+      let rowOffset = y * width
       for x in 1..<width {
-        let index = y * width + x, pixel = index * 4
+        let index = rowOffset + x, pixel = index * 4
         guard bytes[pixel + 3] > 200 else { continue }
-        let left = pixel - 4, above = pixel - width * 4
+        let left = pixel - 4, above = pixel - rowStride
         let gradient = max(abs(Int(bytes[pixel]) - Int(bytes[left])), abs(Int(bytes[pixel + 1]) - Int(bytes[left + 1])),
           abs(Int(bytes[pixel + 2]) - Int(bytes[left + 2])), abs(Int(bytes[pixel]) - Int(bytes[above])),
           abs(Int(bytes[pixel + 1]) - Int(bytes[above + 1])), abs(Int(bytes[pixel + 2]) - Int(bytes[above + 2])))
-        edges[index] = gradient >= gradientThreshold
+        if gradient >= 2 {
+          lowEdges[index] = true
+          if gradient >= 18 { highEdges[index] = true }
+        }
       }
     }
+    return try extractEdgeRects(&lowEdges, width: width, height: height, factor: factor) +
+      extractEdgeRects(&highEdges, width: width, height: height, factor: factor)
+  }
+
+  nonisolated private static func extractEdgeRects(
+    _ edges: inout [Bool],
+    width: Int,
+    height: Int,
+    factor: CGFloat
+  ) throws -> [CGRect] {
     var rects: [CGRect] = [], stack: [Int32] = []
     for start in edges.indices where edges[start] {
       try Task.checkCancellation()
@@ -340,10 +401,6 @@ actor PrivacyRedactionDetector {
       }
     }
     return rects
-  }
-
-  nonisolated private static func highContrastEdgeComponents(_ image: CGImage) throws -> [CGRect] {
-    try edgeComponents(image, gradientThreshold: 18)
   }
 
   nonisolated private static func contourComponents(_ image: CGImage) throws -> [CGRect] {
@@ -410,19 +467,20 @@ actor PrivacyRedactionDetector {
       if firstFragment != secondFragment { return !firstFragment }
       return first.width * first.height > second.width * second.height
     }
-    var shapes: [CGRect] = []
+    var shapeIndex = RowIndex()
     for rect in avatarShapes {
       if Task.isCancelled { return [] }
       // Suppress inner decoration and duplicate opposite-polarity outlines,
       // without letting a merged multi-element container swallow an avatar inside it.
-      if shapes.contains(where: { existing in
+      if shapeIndex.containsNear(rect, where: { existing in
         guard existing.width <= rect.width * 2.5, existing.height <= rect.height * 2.5 else { return false }
         let overlap = existing.intersection(rect)
         return !overlap.isNull && overlap.width * overlap.height / (rect.width * rect.height) > 0.72
       }) { continue }
-      shapes.append(rect)
-      if shapes.count == 1500 { break }
+      shapeIndex.insert(rect)
+      if shapeIndex.rects.count == 1500 { break }
     }
+    var shapes = shapeIndex.rects
     if let seed {
       shapes.removeAll { $0.intersects(seed) && abs($0.midX - seed.midX) < seed.width * 0.5 }
       shapes.append(seed)
@@ -751,9 +809,7 @@ actor PrivacyRedactionDetector {
       if factor > 0 {
         let w = max(1, Int(CGFloat(image.width) * factor))
         let h = max(1, Int(CGFloat(image.height) * factor))
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-          bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+        guard let context = CGContext.makeSRGB(width: w, height: h, bytesPerRow: w * 4, bigEndian: true),
           let data = context.data else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         self.width = w
@@ -779,9 +835,7 @@ actor PrivacyRedactionDetector {
         return AvatarVisualProfile(circularMaskScore: 0, visualRichness: 0, borderConsistency: 0, colorfulness: 0)
       }
       let w = min(64, Int(crop.width)), h = min(64, Int(crop.height))
-      guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-        bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+      guard let context = CGContext.makeSRGB(width: w, height: h, bytesPerRow: w * 4, bigEndian: true),
         let data = context.data else {
         return AvatarVisualProfile(circularMaskScore: 0, visualRichness: 0, borderConsistency: 0, colorfulness: 0)
       }
@@ -976,17 +1030,18 @@ actor PrivacyRedactionDetector {
       }
     }.sorted { $0.width * $0.height > $1.width * $1.height }
 
-    var squares: [CGRect] = []
+    var squareIndex = RowIndex()
     for rect in rawSquares {
       if Task.isCancelled { return [] }
-      if squares.contains(where: { existing in
+      if squareIndex.containsNear(rect, where: { existing in
         guard existing.width <= rect.width * 2.2, existing.height <= rect.height * 2.2 else { return false }
         let overlap = existing.intersection(rect)
         return !overlap.isNull && overlap.width * overlap.height / (rect.width * rect.height) > 0.72
       }) { continue }
-      squares.append(rect)
-      if squares.count == 600 { break }
+      squareIndex.insert(rect)
+      if squareIndex.rects.count == 600 { break }
     }
+    let squares = squareIndex.rects
 
     var results: [PrivacyRedactionCandidate] = []
     var profiles: [AvatarVisualProfile] = []
@@ -1559,13 +1614,28 @@ actor PrivacyRedactionDetector {
     return results
   }
 
+  nonisolated private static let nicknamePrefixRegex = try? NSRegularExpression(
+    pattern: #"(?:\s*[·•|｜]\s*|\s+)(?:(?:上午|下午|晚上|凌晨|早上|昨天|前天|今天|星期[一二三四五六日天]|周[一二三四五六日天]|Yesterday|Today|Just\s+now)\b.*|\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}|\d+\s*(?:分钟前|小时前|天前|秒前|min|mins|hr|hrs|sec|m|h|d)\b.*)$"#,
+    options: [.caseInsensitive]
+  )
+
+  nonisolated private static let nicknameTimeRegex = try? NSRegularExpression(
+    pattern: #"^(?:\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}月\d{1,2}日|\d+\s*(?:分钟前|小时前|天前|秒前|m|h|d|min|hr))$"#,
+    options: [.caseInsensitive]
+  )
+
+  nonisolated private static let nonNicknameSet: Set<String> = [
+    "刚刚", "昨天", "前天", "今天", "在线", "离线", "已读", "未读", "发送", "回复", "转发",
+    "撤回了一条消息", "消息已发出", "正在输入", "置顶", "免打扰",
+    "just now", "yesterday", "today", "online", "offline", "typing", "typing...",
+    "delivered", "read", "sent", "reply", "forward", "pinned"
+  ]
+
   /// Strips trailing inline timestamps/badges (e.g. "Robin 10:30", "Alex · 2h") so only
   /// the nickname portion is redacted when OCR merges them into a single line.
   nonisolated static func nicknamePrefixRange(in text: String) -> Range<String.Index>? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    let pattern = #"(?:\s*[·•|｜]\s*|\s+)(?:(?:上午|下午|晚上|凌晨|早上|昨天|前天|今天|星期[一二三四五六日天]|周[一二三四五六日天]|Yesterday|Today|Just\s+now)\b.*|\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}|\d+\s*(?:分钟前|小时前|天前|秒前|min|mins|hr|hrs|sec|m|h|d)\b.*)$"#
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    guard !trimmed.isEmpty, let regex = nicknamePrefixRegex else { return nil }
     let ns = text as NSString
     guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
           match.range.location > 0,
@@ -1585,16 +1655,9 @@ actor PrivacyRedactionDetector {
     guard !text.isEmpty, text.count <= 30 else { return false }
     // Must contain at least one letter or CJK character.
     guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return false }
-    let nonNicknameSet: Set<String> = [
-      "刚刚", "昨天", "前天", "今天", "在线", "离线", "已读", "未读", "发送", "回复", "转发",
-      "撤回了一条消息", "消息已发出", "正在输入", "置顶", "免打扰",
-      "just now", "yesterday", "today", "online", "offline", "typing", "typing...",
-      "delivered", "read", "sent", "reply", "forward", "pinned"
-    ]
     if nonNicknameSet.contains(text.lowercased()) { return false }
     // Exclude standalone timestamps/dates/relative times.
-    let timePattern = #"^(?:\d{1,2}:\d{2}(?:\s*[AP]M)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}月\d{1,2}日|\d+\s*(?:分钟前|小时前|天前|秒前|m|h|d|min|hr))$ "#
-    if let regex = try? NSRegularExpression(pattern: timePattern.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive]),
+    if let regex = nicknameTimeRegex,
        regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
       return false
     }

@@ -43,32 +43,19 @@ struct KeyHandlingView<Content: View>: View {
       appState.history.finishPendingSearchForInput()
     }
     switch chord {
-    case .clearHistory:
-      if let item = appState.footer.items.first(where: { $0.title == "clear" }),
-         item.confirmation != nil,
-         let suppressConfirmation = item.suppressConfirmation {
-        if suppressConfirmation.wrappedValue {
-          item.action()
-        } else {
-          item.showConfirmation = true
-        }
-        return true
-      } else {
+    case .clearHistory, .clearHistoryAll:
+      let title = chord == .clearHistory ? "clear" : "clear_all"
+      guard let item = appState.footer.items.first(where: { $0.title == title }),
+            item.confirmation != nil,
+            let suppressConfirmation = item.suppressConfirmation else {
         return false
       }
-    case .clearHistoryAll:
-      if let item = appState.footer.items.first(where: { $0.title == "clear_all" }),
-         item.confirmation != nil,
-         let suppressConfirmation = item.suppressConfirmation {
-        if suppressConfirmation.wrappedValue {
-          item.action()
-        } else {
-          item.showConfirmation = true
-        }
-        return true
+      if suppressConfirmation.wrappedValue {
+        item.action()
       } else {
-        return false
+        item.showConfirmation = true
       }
+      return true
     case .clearSearch:
       appState.history.searchQuery = ""
       return true

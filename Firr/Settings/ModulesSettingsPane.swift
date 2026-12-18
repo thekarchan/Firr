@@ -8,7 +8,6 @@ struct ModulesSettingsPane: View {
   @Preference(.annotationModuleEnabled) private var annotationEnabled
   @Preference(.annotationAlwaysOnTop) private var annotationAlwaysOnTop
   @Preference(.invertZoomScrollDirection) private var invertZoomScrollDirection
-  @Preference(.editAfterCapture) private var editAfterCapture
   @Preference(.saveAfterCapture) private var saveAfterCapture
   @Preference(.ocrLanguages) private var languages
   @Preference(.ocrRemoveLineBreaks) private var ocrRemoveLineBreaks
@@ -109,34 +108,25 @@ struct ModulesSettingsPane: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-              HStack {
-                Label("Capture delay", systemImage: "timer")
-                Spacer()
-                Picker("", selection: $captureDelay) {
-                  ForEach(CaptureDelay.allCases) { delay in
-                    Text(LocalizedStringKey(delay.title)).tag(delay.rawValue)
-                  }
+              pickerRow("Capture delay", icon: "timer", selection: $captureDelay, disabled: !captureEnabled) {
+                ForEach(CaptureDelay.allCases) { delay in
+                  Text(LocalizedStringKey(delay.title)).tag(delay.rawValue)
                 }
-                .labelsHidden()
-                .fixedSize()
               }
-              .disabled(!captureEnabled)
 
-              HStack {
-                Label("After screenshot", systemImage: "arrow.forward.square")
-                Spacer()
-                Picker("", selection: Binding(
+              pickerRow(
+                "After screenshot",
+                icon: "arrow.forward.square",
+                selection: Binding(
                   get: { saveAfterCapture ? CaptureOutput.file : .editor },
                   set: { CaptureOutput.configured = $0 }
-                )) {
-                  ForEach(CaptureOutput.allCases) { output in
-                    Text(LocalizedStringKey(output.title)).tag(output).disabled(output == .editor && !annotationEnabled)
-                  }
+                ),
+                disabled: !captureEnabled
+              ) {
+                ForEach(CaptureOutput.allCases) { output in
+                  Text(LocalizedStringKey(output.title)).tag(output).disabled(output == .editor && !annotationEnabled)
                 }
-                .labelsHidden()
-                .fixedSize()
               }
-              .disabled(!captureEnabled)
 
               HStack(spacing: 8) {
                 Label("Screenshot folder", systemImage: "folder")
@@ -210,65 +200,42 @@ struct ModulesSettingsPane: View {
               }
             }
 
-            HStack {
-              Label("Recognition language", systemImage: "globe")
-              Spacer()
-              Picker("", selection: Binding(
+            pickerRow(
+              "Recognition language",
+              icon: "globe",
+              selection: Binding(
                 get: { languages.first ?? "auto" },
                 set: { languages = $0 == "auto" ? [] : [$0] }
-              )) {
-                Text("Automatic").tag("auto")
-                Text("English").tag("en-US")
-                Text("简体中文").tag("zh-Hans")
-                Text("繁體中文").tag("zh-Hant")
-                Text("日本語").tag("ja-JP")
-                Text("한국어").tag("ko-KR")
-              }
-              .labelsHidden()
-              .fixedSize()
+              ),
+              disabled: !ocrEnabled
+            ) {
+              Text("Automatic").tag("auto")
+              Text("English").tag("en-US")
+              Text("简体中文").tag("zh-Hans")
+              Text("繁體中文").tag("zh-Hant")
+              Text("日本語").tag("ja-JP")
+              Text("한국어").tag("ko-KR")
             }
-            .disabled(!ocrEnabled)
 
-            HStack {
-              Label("Line break mode", systemImage: "text.alignleft")
-              Spacer()
-              Picker("Line break mode", selection: $ocrLineBreakMode) {
-                Text("Auto").tag("auto")
-                Text("Keep physical lines").tag("physical")
-                Text("Natural flow").tag("natural")
-              }
-              .labelsHidden()
-              .fixedSize()
+            pickerRow("Line break mode", icon: "text.alignleft", pickerLabel: "Line break mode", selection: $ocrLineBreakMode, disabled: !ocrEnabled) {
+              Text("Auto").tag("auto")
+              Text("Keep physical lines").tag("physical")
+              Text("Natural flow").tag("natural")
             }
-            .disabled(!ocrEnabled)
 
-            HStack {
-              Label("OCR line breaks", systemImage: "return")
-              Spacer()
-              Picker("OCR line breaks", selection: $ocrRemoveLineBreaks) {
-                Text("Keep line breaks").tag(false)
-                Text("Remove line breaks").tag(true)
-              }
-              .labelsHidden()
-              .fixedSize()
+            pickerRow("OCR line breaks", icon: "return", pickerLabel: "OCR line breaks", selection: $ocrRemoveLineBreaks, disabled: !ocrEnabled) {
+              Text("Keep line breaks").tag(false)
+              Text("Remove line breaks").tag(true)
             }
-            .disabled(!ocrEnabled)
 
-            HStack {
-              Label("Translation target language", systemImage: "character.book.closed")
-              Spacer()
-              Picker("", selection: $translationTargetLanguage) {
-                Text("Automatic (Chinese ↔ English)").tag("auto")
-                Text("简体中文").tag("zh-Hans")
-                Text("繁體中文").tag("zh-Hant")
-                Text("English").tag("en-US")
-                Text("日本語").tag("ja-JP")
-                Text("한국어").tag("ko-KR")
-              }
-              .labelsHidden()
-              .fixedSize()
+            pickerRow("Translation target language", icon: "character.book.closed", selection: $translationTargetLanguage, disabled: !ocrEnabled) {
+              Text("Automatic (Chinese ↔ English)").tag("auto")
+              Text("简体中文").tag("zh-Hans")
+              Text("繁體中文").tag("zh-Hant")
+              Text("English").tag("en-US")
+              Text("日本語").tag("ja-JP")
+              Text("한국어").tag("ko-KR")
             }
-            .disabled(!ocrEnabled)
 
             if modules.isRecognizing {
               HStack {
@@ -293,29 +260,15 @@ struct ModulesSettingsPane: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-          HStack {
-            Label("Window on top", systemImage: "pin")
-            Spacer()
-            Picker("Window on top", selection: $annotationAlwaysOnTop) {
-              Text("While using Firr").tag(false)
-              Text("Always on top").tag(true)
-            }
-            .labelsHidden()
-            .fixedSize()
+          pickerRow("Window on top", icon: "pin", pickerLabel: "Window on top", selection: $annotationAlwaysOnTop, disabled: !annotationEnabled) {
+            Text("While using Firr").tag(false)
+            Text("Always on top").tag(true)
           }
-          .disabled(!annotationEnabled)
 
-          HStack {
-            Label("Zoom scroll direction", systemImage: "arrow.up.and.down")
-            Spacer()
-            Picker("Zoom scroll direction", selection: $invertZoomScrollDirection) {
-              Text("Scroll up to zoom in").tag(false)
-              Text("Scroll up to zoom out").tag(true)
-            }
-            .labelsHidden()
-            .fixedSize()
+          pickerRow("Zoom scroll direction", icon: "arrow.up.and.down", pickerLabel: "Zoom scroll direction", selection: $invertZoomScrollDirection, disabled: !annotationEnabled) {
+            Text("Scroll up to zoom in").tag(false)
+            Text("Scroll up to zoom out").tag(true)
           }
-          .disabled(!annotationEnabled)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -386,6 +339,24 @@ struct ModulesSettingsPane: View {
       modules.refreshStatus()
     }
     .onAppear { modules.refreshStatus() }
+  }
+
+  private func pickerRow<SelectionValue: Hashable, Content: View>(
+    _ title: LocalizedStringKey,
+    icon: String,
+    pickerLabel: LocalizedStringKey = "",
+    selection: Binding<SelectionValue>,
+    disabled: Bool,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    HStack {
+      Label(title, systemImage: icon)
+      Spacer()
+      Picker(pickerLabel, selection: selection, content: content)
+        .labelsHidden()
+        .fixedSize()
+    }
+    .disabled(disabled)
   }
 
   @ViewBuilder

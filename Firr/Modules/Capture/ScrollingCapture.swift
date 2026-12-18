@@ -45,8 +45,7 @@ import Observation
     let extra = next.height - overlap, height = existing.height + extra
     try AnnotationRenderer.validateSize(CGSize(width: existing.width, height: height))
     guard let tail = next.cropping(to: CGRect(x: 0, y: overlap, width: next.width, height: extra)),
-      let context = CGContext(data: nil, width: existing.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.cannotAlign }
+      let context = CGContext.makeSRGB(width: existing.width, height: height) else { throw Failure.cannotAlign }
     context.draw(existing, in: CGRect(x: 0, y: extra, width: existing.width, height: existing.height))
     context.draw(tail, in: CGRect(x: 0, y: 0, width: tail.width, height: tail.height))
     guard let image = context.makeImage() else { throw Failure.cannotAlign }

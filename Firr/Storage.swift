@@ -135,7 +135,10 @@ class Storage {
   func collectUnusedImages() throws {
     try quarantine?.archiveLegacyDatabaseFiles()
     try quarantine?.validateAssetDirectory()
-    let contents = try context.fetch(FetchDescriptor<HistoryItemContent>())
+    let descriptor = FetchDescriptor<HistoryItemContent>(
+      predicate: #Predicate { $0.assetPath != nil || $0.thumbnailPath != nil || $0.imageFingerprint != nil }
+    )
+    let contents = try context.fetch(descriptor)
     let paths = Set(contents.flatMap { [$0.assetPath, $0.thumbnailPath].compactMap { $0 } })
     try assets.removeUnreferenced(keeping: paths)
     try documents.collect(keeping: Set(contents.compactMap { $0.imageFingerprint }))

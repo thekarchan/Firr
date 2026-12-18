@@ -187,7 +187,27 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     guard allUnpinnedItems.count > clampedMax else { return false }
     let evicted = Array(allUnpinnedItems[clampedMax...])
     let removedExternalAsset = evicted.contains { Self.referencesExternalAssets($0.item) }
-    evicted.forEach(delete)
+    for item in evicted { cleanup(item) }
+    let removed = withLogging("Removing history item") {
+      for item in evicted { deleteFromStorage(item.item) }
+      Storage.shared.context.processPendingChanges()
+      if !isAdding {
+        if removedExternalAsset {
+          try Storage.shared.saveAndCollectImages()
+        } else {
+          try Storage.shared.context.save()
+        }
+      }
+    }
+    guard removed else { return false }
+
+    allUnpinnedItems.removeSubrange(clampedMax...)
+    let evictedIDs = Set(evicted.map(\.id))
+    filteredUnpinnedItems.removeAll { evictedIDs.contains($0.id) }
+    if !isAdding {
+      updateUnpinnedShortcuts()
+      Task { AppState.shared.popup.needsResize = true }
+    }
     return removedExternalAsset
   }
 
@@ -233,7 +253,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     defer { isAdding = false }
     try insertIntoStorage(item)
 
-    var needsImageCollection = Self.referencesExternalAssets(item)
+    var needsImageCollection = false
     var replacedPinnedItem: HistoryItemDecorator?
     if let existingHistoryItem = try findSimilarItem(item) {
       needsImageCollection = needsImageCollection || Self.referencesExternalAssets(existingHistoryItem)
@@ -644,20 +664,27 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       UITestState.publish()
       #endif
     }
+    let prepared = search.prepare(string: searchQuery)
+    let highlightMatch = searchQuery.isEmpty ? nil : Preferences[.highlightMatch]
     filteredPinnedItems = filteredItems(
-      from: search.search(string: searchQuery, within: allPinnedItems)
+      from: search.search(prepared: prepared, within: allPinnedItems),
+      highlightMatch: highlightMatch
     )
     filteredUnpinnedItems = filteredItems(
-      from: search.search(string: searchQuery, within: allUnpinnedItems)
+      from: search.search(prepared: prepared, within: allUnpinnedItems),
+      highlightMatch: highlightMatch
     )
 
     updateUnpinnedShortcuts()
   }
 
-  private func filteredItems(from results: [Search.SearchResult]) -> [HistoryItemDecorator] {
+  private func filteredItems(
+    from results: [Search.SearchResult],
+    highlightMatch: HighlightMatch?
+  ) -> [HistoryItemDecorator] {
     results.map { result in
       let item = result.object
-      item.highlight(searchQuery, result.ranges)
+      item.highlight(searchQuery, result.ranges, highlightMatch: highlightMatch)
 
       return item
     }
@@ -708,15 +735,17 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   }
 
   private func updateUnpinnedShortcuts() {
-    let shortcutItems = unpinnedItems.filter(\.isVisible)
-    for item in shortcutItems {
-      item.shortcuts = []
-    }
-
     var index = 1
-    for item in shortcutItems.prefix(9) {
-      item.shortcuts = KeyShortcut.create(character: String(index))
-      index += 1
+    for item in unpinnedItems where item.isVisible {
+      if index <= 9 {
+        let desired = KeyShortcut.create(character: String(index))
+        let differs = item.shortcuts.count != desired.count ||
+          zip(item.shortcuts, desired).contains { $0.key != $1.key || $0.modifierFlags != $1.modifierFlags }
+        if differs { item.shortcuts = desired }
+        index += 1
+      } else if !item.shortcuts.isEmpty {
+        item.shortcuts = []
+      }
     }
   }
 }

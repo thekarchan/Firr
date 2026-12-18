@@ -9,9 +9,7 @@ import os
     let x = max(0, min(image.width - 1, Int(floor(point.x))))
     let y = max(0, min(image.height - 1, Int(floor(point.y))))
     guard let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
-      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-        space: sRGBColorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+      let context = CGContext.makeSRGB(width: 1, height: 1, bytesPerRow: 4, bigEndian: true),
       let data = context.data else { return nil }
     context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     let rgba = data.assumingMemoryBound(to: UInt8.self)
@@ -34,9 +32,7 @@ import os
     let width = edgeImage.width, height = edgeImage.height
     let pixelCount = width * height
     guard pixelCount > 0,
-      let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: sRGBColorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+      let context = CGContext.makeSRGB(width: width, height: height, bytesPerRow: width * 4, bigEndian: true),
       let data = context.data else { return nil }
     context.interpolationQuality = .none
     context.draw(edgeImage, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -288,78 +284,54 @@ nonisolated enum ColorEdgeDetector {
 
     let gradientThreshold = 20.0
 
-    if allowX && !didSnapX {
+    func bestAxisSnap(
+      length: Int,
+      center: Double,
+      origin: Int,
+      orthogonalCenter: Double,
+      orthogonalLength: Int,
+      pairIndices: (Int, Int) -> (Int, Int)
+    ) -> CGFloat? {
       var bestDist = Double.infinity
       var bestGrad = 0.0
-      var bestX: CGFloat? = nil
-
-      for x in 0..<(patchW - 1) {
-        let boundary = Double(x + 1)
-        let dist = abs(boundary - cx)
+      var bestPos: CGFloat?
+      let orthoStart = max(0, Int(orthogonalCenter) - 3)
+      let orthoEnd = min(orthogonalLength - 1, Int(orthogonalCenter) + 3)
+      guard orthoStart <= orthoEnd else { return nil }
+      for pos in 0..<(length - 1) {
+        let boundary = Double(pos + 1)
+        let dist = abs(boundary - center)
         guard dist <= Double(tol) else { continue }
-
         var totalD = 0.0
         var cnt = 0
-        let yStart = max(0, Int(cy) - 3)
-        let yEnd = min(patchH - 1, Int(cy) + 3)
-        guard yStart <= yEnd else { continue }
-        for y in yStart...yEnd {
-          let idx1 = (y * patchW + x) * 4
-          let idx2 = (y * patchW + (x + 1)) * 4
+        for ortho in orthoStart...orthoEnd {
+          let (idx1, idx2) = pairIndices(pos, ortho)
           totalD += colorDist(idx1, idx2)
           cnt += 1
         }
         let grad = cnt > 0 ? totalD / Double(cnt) : 0
-        if grad >= gradientThreshold {
-          if dist < bestDist || (abs(dist - bestDist) < 0.75 && grad > bestGrad) {
-            bestDist = dist
-            bestX = CGFloat(Double(xMin) + boundary)
-            bestGrad = grad
-          }
+        if grad >= gradientThreshold,
+           dist < bestDist || (abs(dist - bestDist) < 0.75 && grad > bestGrad) {
+          bestDist = dist
+          bestPos = CGFloat(Double(origin) + boundary)
+          bestGrad = grad
         }
       }
-
-      if let bestX {
-        snappedX = bestX
-        didSnapX = true
-      }
+      return bestPos
     }
 
-    if allowY && !didSnapY {
-      var bestDist = Double.infinity
-      var bestGrad = 0.0
-      var bestY: CGFloat? = nil
+    if allowX && !didSnapX,
+       let bestX = bestAxisSnap(length: patchW, center: cx, origin: xMin, orthogonalCenter: cy, orthogonalLength: patchH,
+                                pairIndices: { x, y in ((y * patchW + x) * 4, (y * patchW + x + 1) * 4) }) {
+      snappedX = bestX
+      didSnapX = true
+    }
 
-      for y in 0..<(patchH - 1) {
-        let boundary = Double(y + 1)
-        let dist = abs(boundary - cy)
-        guard dist <= Double(tol) else { continue }
-
-        var totalD = 0.0
-        var cnt = 0
-        let xStart = max(0, Int(cx) - 3)
-        let xEnd = min(patchW - 1, Int(cx) + 3)
-        guard xStart <= xEnd else { continue }
-        for x in xStart...xEnd {
-          let idx1 = (y * patchW + x) * 4
-          let idx2 = ((y + 1) * patchW + x) * 4
-          totalD += colorDist(idx1, idx2)
-          cnt += 1
-        }
-        let grad = cnt > 0 ? totalD / Double(cnt) : 0
-        if grad >= gradientThreshold {
-          if dist < bestDist || (abs(dist - bestDist) < 0.75 && grad > bestGrad) {
-            bestDist = dist
-            bestY = CGFloat(Double(yMin) + boundary)
-            bestGrad = grad
-          }
-        }
-      }
-
-      if let bestY {
-        snappedY = bestY
-        didSnapY = true
-      }
+    if allowY && !didSnapY,
+       let bestY = bestAxisSnap(length: patchH, center: cy, origin: yMin, orthogonalCenter: cx, orthogonalLength: patchW,
+                                pairIndices: { y, x in ((y * patchW + x) * 4, ((y + 1) * patchW + x) * 4) }) {
+      snappedY = bestY
+      didSnapY = true
     }
 
     var guides: [CanvasAlignmentGuide] = []
@@ -571,15 +543,32 @@ private final class LoupeOverlayView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  private var lastLoupeRect: CGRect?
+
+  private func loupeRect(for point: CGPoint) -> CGRect? {
+    guard bounds.contains(point) else { return nil }
+    let origin = CGPoint(x: max(0, min(bounds.maxX - 144, point.x + 20)), y: max(0, min(bounds.maxY - 180, point.y + 20)))
+    return CGRect(origin: origin, size: CGSize(width: 144, height: 180))
+  }
+
   func update(pointer: CGPoint, pixel: CGPoint) {
     self.pointer = pointer
     self.pixel = pixel
-    needsDisplay = true
+    let nextRect = loupeRect(for: pointer)?.insetBy(dx: -24, dy: -24)
+    let dirty: CGRect?
+    switch (lastLoupeRect, nextRect) {
+    case let (old?, new?): dirty = old.union(new)
+    case let (old?, nil): dirty = old
+    case let (nil, new?): dirty = new
+    case (nil, nil): dirty = nil
+    }
+    lastLoupeRect = nextRect
+    if let dirty { setNeedsDisplay(dirty) }
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    guard bounds.contains(pointer), let context = NSGraphicsContext.current?.cgContext else { return }
-    ColorSampling.drawLoupe(image: image, point: pixel, at: CGPoint(x: max(0, min(bounds.maxX - 144, pointer.x + 20)), y: max(0, min(bounds.maxY - 180, pointer.y + 20))), context: context)
+    guard let rect = loupeRect(for: pointer), let context = NSGraphicsContext.current?.cgContext else { return }
+    ColorSampling.drawLoupe(image: image, point: pixel, at: rect.origin, context: context)
   }
 }
 
@@ -652,14 +641,14 @@ private final class LoupeOverlayView: NSView {
     guard let window else { return }
     pointer = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
     loupeOverlay.update(pointer: pointer, pixel: pixel)
-    needsDisplay = true
+    if backgroundView.superview == nil { needsDisplay = true }
   }
   override func mouseMoved(with event: NSEvent) {
     if window?.isKeyWindow == false { window?.makeKey() }
     NSCursor.eyedropper.set()
     pointer = convert(event.locationInWindow, from: nil)
     loupeOverlay.update(pointer: pointer, pixel: pixel)
-    needsDisplay = true
+    if backgroundView.superview == nil { needsDisplay = true }
   }
   override func mouseDragged(with event: NSEvent) {
     mouseMoved(with: event)
@@ -672,7 +661,7 @@ private final class LoupeOverlayView: NSView {
   override func mouseExited(with event: NSEvent) {
     pointer = CGPoint(x: -1, y: -1)
     loupeOverlay.update(pointer: pointer, pixel: CGPoint(x: -1, y: -1))
-    needsDisplay = true
+    if backgroundView.superview == nil { needsDisplay = true }
   }
   override func mouseDown(with event: NSEvent) {
     NSCursor.eyedropper.set()

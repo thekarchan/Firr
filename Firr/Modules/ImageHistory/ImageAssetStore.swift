@@ -83,11 +83,27 @@ nonisolated struct ImageAsset: Codable, Equatable, Sendable {
     }
   }
 
+  static func isHexDigest(_ value: some StringProtocol) -> Bool {
+    let utf8 = value.utf8
+    guard utf8.count == 64 else { return false }
+    for b in utf8 {
+      guard (b >= 48 && b <= 57) || (b >= 97 && b <= 102) else { return false }
+    }
+    return true
+  }
+
+  private static func isValidAssetFilename(_ name: Substring) -> Bool {
+    guard let dot = name.lastIndex(of: ".") else { return false }
+    let ext = name[name.index(after: dot)...]
+    guard ext == "png" || ext == "tiff" || ext == "jpg" || ext == "heic" || ext == "image" else { return false }
+    return isHexDigest(name[..<dot])
+  }
+
   func url(for path: String) throws -> URL {
     guard root.isFileURL else { throw Failure.invalidPath }
     let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-    guard parts.count == 2, ["originals", "thumbnails"].contains(String(parts[0])),
-          parts[1].range(of: "^[a-f0-9]{64}\\.(png|tiff|jpg|heic|image)$", options: .regularExpression) != nil else {
+    guard parts.count == 2, parts[0] == "originals" || parts[0] == "thumbnails",
+          Self.isValidAssetFilename(parts[1]) else {
       throw Failure.invalidPath
     }
     let directory = root.appending(path: String(parts[0]), directoryHint: .isDirectory)
@@ -123,29 +139,37 @@ nonisolated struct ImageAsset: Codable, Equatable, Sendable {
   }
 
   func storedFiles() throws -> [(path: String, url: URL)] {
+    guard root.isFileURL else { return [] }
+    if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return [] }
     var result: [(String, URL)] = []
     for directory in ["originals", "thumbnails"] {
       let folder = root.appending(path: directory, directoryHint: .isDirectory)
       if (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { throw Failure.symbolicLink }
       guard files.fileExists(atPath: folder.path) else { continue }
       for candidate in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
-        let relative = directory + "/" + candidate.lastPathComponent
-        guard let safe = try? url(for: relative),
-              (try? safe.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-        result.append((relative, safe))
+        let name = candidate.lastPathComponent
+        guard Self.isValidAssetFilename(name[...]),
+              let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isSymbolicLink != true, values.isRegularFile == true else { continue }
+        result.append((directory + "/" + name, candidate))
       }
     }
     return result
   }
 
   var byteCount: Int64 {
-    ["originals", "thumbnails"].reduce(Int64(0)) { total, folder in
-      let directory = root.appending(path: folder)
+    guard root.isFileURL,
+          (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { return 0 }
+    return ["originals", "thumbnails"].reduce(Int64(0)) { total, folder in
+      let directory = root.appending(path: folder, directoryHint: .isDirectory)
       guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
-            let urls = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else { return total }
+            let urls = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey, .isSymbolicLinkKey]) else { return total }
       return total + urls.reduce(Int64(0)) { bytes, candidate in
-        guard let safe = try? url(for: folder + "/" + candidate.lastPathComponent) else { return bytes }
-        return bytes + Int64((try? safe.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let name = candidate.lastPathComponent
+        guard Self.isValidAssetFilename(name[...]),
+              let values = try? candidate.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey]),
+              values.isSymbolicLink != true else { return bytes }
+        return bytes + Int64(values.fileSize ?? 0)
       }
     }
   }

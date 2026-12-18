@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import os
+import simd
 
 /// Immutable requests and results cross one bounded CPU queue. No source images
 /// or completed patches are retained globally after a job finishes.
@@ -142,9 +143,7 @@ nonisolated enum ImageRepairEngine {
       // Detect continuous boundaries at the edges of the original mask, before
       // splitting it into tiles whose flanks may lie entirely inside the mask.
       let boundary = try tiledBoundaryProfile(request, rectangularMask: rectangularMask, work: work)
-      guard let context = CGContext(data: nil, width: Int(region.width), height: Int(region.height), bitsPerComponent: 8,
-        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.invalidImage }
+      guard let context = CGContext.makeSRGB(width: Int(region.width), height: Int(region.height)) else { throw Failure.invalidImage }
       context.translateBy(x: 0, y: region.height); context.scaleBy(x: 1, y: -1)
       context.setBlendMode(.copy)
       for y in stride(from: Int(region.minY), to: Int(region.maxY), by: 256) {
@@ -284,9 +283,7 @@ nonisolated enum ImageRepairEngine {
   private static func makePatch(_ output: [SIMD4<Float>], raster: Raster, columns: Range<Int>, rows: Range<Int>,
                                 plane: Plane? = nil, blendWidth: Int = 1) throws -> CGImage {
     let rw = columns.count, rh = rows.count
-    guard let context = CGContext(data: nil, width: rw, height: rh, bitsPerComponent: 8, bytesPerRow: rw * 4,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+    guard let context = CGContext.makeSRGB(width: rw, height: rh, bytesPerRow: rw * 4, bigEndian: true),
       let data = context.data else { throw Failure.invalidImage }
     let bytes = data.assumingMemoryBound(to: UInt8.self)
     for (y, py) in rows.enumerated() {
@@ -651,9 +648,7 @@ nonisolated enum ImageRepairEngine {
 
   private static func rasterize(_ image: CGImage, mask: CGPath, origin: CGPoint) throws -> Raster {
     let w = image.width, h = image.height
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+    guard let context = CGContext.makeSRGB(width: w, height: h, bytesPerRow: w * 4, bigEndian: true),
       let data = context.data,
       let maskContext = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
@@ -743,27 +738,29 @@ nonisolated enum ImageRepairEngine {
       return Plane(a: (v - dx * sx - dy * sy) / n, x: dx * invW, y: dy * invH)
     }
 
-    func countInliers(_ p: Plane) -> (count: Int, inliers: [Int]) {
-      var inliers: [Int] = []
-      inliers.reserveCapacity(samples.count)
+    func countInliers(_ p: Plane, beating bestCount: Int) -> Int {
+      var count = 0
+      var remaining = samples.count
       for i in samples {
         let x = i % raster.width, y = i / raster.width
-        if error(raster.pixels[i] - p.at(x, y)) <= 3.0 {
-          inliers.append(i)
-        }
+        if error(raster.pixels[i] - p.at(x, y)) <= 3.0 { count += 1 }
+        remaining -= 1
+        if count + remaining <= bestCount { return count }
       }
-      return (inliers.count, inliers)
+      return count
     }
 
     let baseline = olsPlane(samples)
-    var bestInliers = countInliers(baseline).inliers
+    var bestPlane = baseline
+    var bestCount = countInliers(baseline, beating: -1)
 
     let strideStep = max(1, samples.count / 16)
     for k in stride(from: 0, to: samples.count, by: strideStep) {
       let candidate = Plane(a: raster.pixels[samples[k]])
-      let (c, ins) = countInliers(candidate)
-      if c > bestInliers.count {
-        bestInliers = ins
+      let c = countInliers(candidate, beating: bestCount)
+      if c > bestCount {
+        bestCount = c
+        bestPlane = candidate
       }
     }
 
@@ -787,10 +784,19 @@ nonisolated enum ImageRepairEngine {
         let dy = ((v3 - v1) * (x2 - x1) - (v2 - v1) * (x3 - x1)) / d
         let a = v1 - dx * x1 - dy * y1
         let candidate = Plane(a: a, x: dx * invW, y: dy * invH)
-        let (c, ins) = countInliers(candidate)
-        if c > bestInliers.count {
-          bestInliers = ins
+        let c = countInliers(candidate, beating: bestCount)
+        if c > bestCount {
+          bestCount = c
+          bestPlane = candidate
         }
+      }
+    }
+
+    var bestInliers: [Int] = []
+    if bestCount >= 16 {
+      bestInliers.reserveCapacity(bestCount)
+      for i in samples where error(raster.pixels[i] - bestPlane.at(i % raster.width, i / raster.width)) <= 3.0 {
+        bestInliers.append(i)
       }
     }
 
@@ -1054,7 +1060,7 @@ nonisolated enum ImageRepairEngine {
                       if isDonor(x, y) { continue }
                       let fi = gy * gw + gx
                       @inline(__always) func score(_ candidate: Int, cutoff: Float) -> Float {
-                        let cx = candidate % w, cy = candidate / w
+                        let (cy, cx) = candidate.quotientAndRemainder(dividingBy: w)
                         guard isDonor(cx, cy) else { return .greatestFiniteMagnitude }
                         var sum: Float = 0
                         var aRow = (y - 3) * w + (x - 3)
@@ -1062,7 +1068,7 @@ nonisolated enum ImageRepairEngine {
                         for _ in 0..<7 {
                           for dx in 0..<7 {
                             let d = resBuf[aRow + dx] - pixBuf[bRow + dx]
-                            sum += (abs(d.x) + abs(d.y) + abs(d.z) + abs(d.w)) * wtBuf[aRow + dx]
+                            sum += simd_abs(d).sum() * wtBuf[aRow + dx]
                           }
                           if sum > cutoff { return sum }
                           aRow += w

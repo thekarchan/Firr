@@ -56,65 +56,10 @@ struct GeneralSettingsPane: View {
           .font(.headline)
       } content: {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-          GridRow {
-            Label {
-              Text("Open", tableName: "GeneralSettings")
-            } icon: {
-              Image(systemName: "command")
-            }
-            .gridColumnAlignment(.leading)
-            Spacer()
-            HotKeys.Recorder(for: .popup, onChange: services.popupShortcutChanged)
-              .help(NSLocalizedString("OpenTooltip", tableName: "GeneralSettings", comment: ""))
-              .accessibilityLabel(Text("Open", tableName: "GeneralSettings"))
-              .frame(width: 130)
-              .gridColumnAlignment(.trailing)
-          }
-
-          GridRow {
-            Label {
-              Text("Pin", tableName: "GeneralSettings")
-            } icon: {
-              Image(systemName: "pin")
-            }
-            .gridColumnAlignment(.leading)
-            Spacer()
-            HotKeys.Recorder(for: .pin)
-              .help(NSLocalizedString("PinTooltip", tableName: "GeneralSettings", comment: ""))
-              .accessibilityLabel(Text("Pin", tableName: "GeneralSettings"))
-              .frame(width: 130)
-              .gridColumnAlignment(.trailing)
-          }
-
-          GridRow {
-            Label {
-              Text("Delete", tableName: "GeneralSettings")
-            } icon: {
-              Image(systemName: "trash")
-            }
-            .gridColumnAlignment(.leading)
-            Spacer()
-            HotKeys.Recorder(for: .delete)
-              .help(NSLocalizedString("DeleteTooltip", tableName: "GeneralSettings", comment: ""))
-              .accessibilityLabel(Text("Delete", tableName: "GeneralSettings"))
-              .frame(width: 130)
-              .gridColumnAlignment(.trailing)
-          }
-
-          GridRow {
-            Label {
-              Text("ShowPreview", tableName: "GeneralSettings")
-            } icon: {
-              Image(systemName: "eye")
-            }
-            .gridColumnAlignment(.leading)
-            Spacer()
-            HotKeys.Recorder(for: .togglePreview)
-              .help(NSLocalizedString("ShowPreviewTooltip", tableName: "GeneralSettings", comment: ""))
-              .accessibilityLabel(Text("ShowPreview", tableName: "GeneralSettings"))
-              .frame(width: 130)
-              .gridColumnAlignment(.trailing)
-          }
+          shortcutRow("Open", icon: "command", name: .popup, tooltip: "OpenTooltip", onChange: services.popupShortcutChanged)
+          shortcutRow("Pin", icon: "pin", name: .pin, tooltip: "PinTooltip")
+          shortcutRow("Delete", icon: "trash", name: .delete, tooltip: "DeleteTooltip")
+          shortcutRow("ShowPreview", icon: "eye", name: .togglePreview, tooltip: "ShowPreviewTooltip")
         }
       }
 
@@ -169,6 +114,29 @@ struct GeneralSettingsPane: View {
     }
     .onAppear { services.refreshStatus() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in services.refreshStatus() }
+  }
+
+  private func shortcutRow(
+    _ titleKey: LocalizedStringKey,
+    icon: String,
+    name: HotKeys.Name,
+    tooltip: String,
+    onChange: ((HotKeys.Shortcut?) -> Void)? = nil
+  ) -> some View {
+    GridRow {
+      Label {
+        Text(titleKey, tableName: "GeneralSettings")
+      } icon: {
+        Image(systemName: icon)
+      }
+      .gridColumnAlignment(.leading)
+      Spacer()
+      HotKeys.Recorder(for: name, onChange: onChange)
+        .help(NSLocalizedString(tooltip, tableName: "GeneralSettings", comment: ""))
+        .accessibilityLabel(Text(titleKey, tableName: "GeneralSettings"))
+        .frame(width: 130)
+        .gridColumnAlignment(.trailing)
+    }
   }
 
   private func refreshModifiers() {

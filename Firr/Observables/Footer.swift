@@ -44,45 +44,19 @@ class Footer: ItemsContainer {
         title: "clear",
         shortcuts: [KeyShortcut(key: .delete, modifierFlags: [.command, .option])],
         help: "clear_tooltip",
-        confirmation: .init(
-          message: "clear_alert_message",
-          comment: "Any quarantined history, including its pinned items, will also be deleted. This cannot be undone.",
-          confirm: "clear_alert_confirm",
-          cancel: "clear_alert_cancel"
-        ),
+        confirmation: Self.clearConfirmation,
         suppressConfirmation: suppressClearAlert
       ) {
-        if Thread.isMainThread {
-          MainActor.assumeIsolated {
-            AppState.shared.history.clear()
-          }
-        } else {
-          Task { @MainActor in
-            AppState.shared.history.clear()
-          }
-        }
+        Self.onMain { AppState.shared.history.clear() }
       },
       FooterItem(
         title: "clear_all",
         shortcuts: [KeyShortcut(key: .delete, modifierFlags: [.command, .option, .shift])],
         help: "clear_all_tooltip",
-        confirmation: .init(
-          message: "clear_alert_message",
-          comment: "Any quarantined history, including its pinned items, will also be deleted. This cannot be undone.",
-          confirm: "clear_alert_confirm",
-          cancel: "clear_alert_cancel"
-        ),
+        confirmation: Self.clearConfirmation,
         suppressConfirmation: suppressClearAlert
       ) {
-        if Thread.isMainThread {
-          MainActor.assumeIsolated {
-            AppState.shared.history.clearAll()
-          }
-        } else {
-          Task { @MainActor in
-            AppState.shared.history.clearAll()
-          }
-        }
+        Self.onMain { AppState.shared.history.clearAll() }
       },
       FooterItem(
         title: "Capture region",
@@ -104,16 +78,9 @@ class Footer: ItemsContainer {
         title: "Pick color from screen",
         isVisible: true, shortcutName: .pickColor
       ) {
-        if Thread.isMainThread {
-          MainActor.assumeIsolated {
-            AppState.shared.popup.close()
-            DesktopColorPicker.shared.toggle()
-          }
-        } else {
-          Task { @MainActor in
-            AppState.shared.popup.close()
-            DesktopColorPicker.shared.toggle()
-          }
+        Self.onMain {
+          AppState.shared.popup.close()
+          DesktopColorPicker.shared.toggle()
         }
       },
       FooterItem(
@@ -157,6 +124,21 @@ class Footer: ItemsContainer {
       MainActor.assumeIsolated {
         self?.refreshShortcuts(for: changedName)
       }
+    }
+  }
+
+  private static let clearConfirmation = FooterItem.Confirmation(
+    message: "clear_alert_message",
+    comment: "Any quarantined history, including its pinned items, will also be deleted. This cannot be undone.",
+    confirm: "clear_alert_confirm",
+    cancel: "clear_alert_cancel"
+  )
+
+  private static func onMain(_ work: @escaping @MainActor () -> Void) {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated(work)
+    } else {
+      Task { @MainActor in work() }
     }
   }
 }

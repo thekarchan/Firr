@@ -3,25 +3,44 @@ import QuartzCore
 
 /// Owns the transient selection overlay and frozen frame presentation.
 @MainActor final class RegionSelection {
-  typealias Result = (region: CGRect, excludedWindows: Set<UInt32>)
+  typealias Result = (region: CGRect, excludedWindows: Set<UInt32>, matchedCornerRadius: CGFloat?)
   private var windows: [SelectionPanel] = []
   private var observers: [NSObjectProtocol] = []
   private var completion: ((Result?) -> Void)?
   private var start: CGPoint?
   private var end: CGPoint?
+  private var isDragging = false
+  private(set) var hoveredWindow: CGRect?
+  private var cornerRadiusCache: [(rect: CGRect, radius: CGFloat)] = []
   private var previousApplication: NSRunningApplication?
   private let displays: [CaptureDisplay]
   private let frozenImages: [UInt32: CGImage]
+  private let windowFrames: [CGRect]
+  private var detectedSubRegions: [CGRect]
   let cornerStyle: CaptureCornerStyle
   private var onFirstDraw: (() -> Void)?
   private var cursorPushed = false
+  private static let dragThreshold: CGFloat = 4
 
   init(displays: [CaptureDisplay], frozenImages: [UInt32: CGImage] = [:],
+       windowFrames: [CGRect] = [], detectedSubRegions: [CGRect] = [],
        cornerStyle: CaptureCornerStyle = .rounded, onFirstDraw: (() -> Void)? = nil) {
     self.displays = displays
     self.frozenImages = frozenImages
+    self.windowFrames = windowFrames
+    self.detectedSubRegions = detectedSubRegions
     self.cornerStyle = cornerStyle
     self.onFirstDraw = onFirstDraw
+  }
+
+  func setDetectedSubRegions(_ regions: [CGRect]) {
+    detectedSubRegions = regions
+    guard start == nil else { return }
+    let matched = matchedWindow(at: NSEvent.mouseLocation)
+    if matched != hoveredWindow {
+      hoveredWindow = matched
+      redraw()
+    }
   }
 
   private func didDraw() {
@@ -36,8 +55,24 @@ import QuartzCore
                   width: abs(end.x - start.x), height: abs(end.y - start.y))
   }
 
+  var isHighlightingHoveredWindow: Bool {
+    !isDragging && hoveredWindow != nil
+  }
+
+  var displayedRegion: CGRect? {
+    isDragging ? selectedRegion : (hoveredWindow ?? selectedRegion)
+  }
+
+  var activeCornerRadius: CGFloat {
+    if isHighlightingHoveredWindow, let hoveredWindow {
+      return cornerRadius(for: hoveredWindow)
+    }
+    return cornerStyle == .rounded ? CaptureCornerStyle.pointRadius : 0
+  }
+
   func show(completion: @escaping (Result?) -> Void) {
     self.completion = completion
+    hoveredWindow = matchedWindow(at: NSEvent.mouseLocation)
     previousApplication = NSWorkspace.shared.frontmostApplication
     if !cursorPushed {
       NSCursor.crosshair.push()
@@ -99,20 +134,87 @@ import QuartzCore
     window.convertPoint(toScreen: event.locationInWindow)
   }
 
-  func begin(at point: CGPoint) { start = point; end = point; redraw() }
-  func drag(to point: CGPoint) { end = point; redraw() }
+  func hover(at point: CGPoint) {
+    guard start == nil else { return }
+    let matched = matchedWindow(at: point)
+    guard matched != hoveredWindow else { return }
+    hoveredWindow = matched
+    redraw()
+  }
+
+  func begin(at point: CGPoint) {
+    start = point
+    end = point
+    isDragging = false
+    hoveredWindow = matchedWindow(at: point)
+    redraw()
+  }
+
+  func drag(to point: CGPoint) {
+    end = point
+    if !isDragging, let start, hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold {
+      isDragging = true
+    }
+    redraw()
+  }
+
   func accept(at point: CGPoint) {
     end = point
+    let draggedBeyondThreshold: Bool
+    if let start {
+      draggedBeyondThreshold = isDragging || hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold
+    } else {
+      draggedBeyondThreshold = false
+    }
+    if !draggedBeyondThreshold, let hoveredWindow {
+      finish(hoveredWindow, matchedCornerRadius: cornerRadius(for: hoveredWindow))
+      return
+    }
     guard let region = selectedRegion, region.width >= 1, region.height >= 1 else { cancel(); return }
-    finish(region)
+    finish(region, matchedCornerRadius: nil)
   }
-  func cancel() { finish(nil) }
+  func cancel() { finish(nil, matchedCornerRadius: nil) }
+
+  private func cornerRadius(for rect: CGRect) -> CGFloat {
+    if let cached = cornerRadiusCache.first(where: { $0.rect == rect }) { return cached.radius }
+    let resolved: CGFloat
+    if let estimated = ScreenCaptureService.estimateCornerRadius(for: rect, in: frozenImages, displays: displays) {
+      resolved = estimated
+    } else if displays.contains(where: { $0.frame.equalTo(rect) }) {
+      resolved = 0
+    } else if windowFrames.contains(rect) {
+      if #available(macOS 26.0, *) {
+        resolved = 16
+      } else {
+        resolved = 10
+      }
+    } else {
+      resolved = CaptureCornerStyle.pointRadius
+    }
+    cornerRadiusCache.append((rect, resolved))
+    return resolved
+  }
+
+  private func matchedWindow(at point: CGPoint) -> CGRect? {
+    let topWindow = windowFrames.first { $0.contains(point) }
+    let subCandidates = detectedSubRegions.filter { sub in
+      guard sub.contains(point) else { return false }
+      guard let topWindow else { return true }
+      let topArea = topWindow.width * topWindow.height
+      let subArea = sub.width * sub.height
+      return subArea < topArea * 0.92 && topWindow.insetBy(dx: -4, dy: -4).contains(sub)
+    }
+    if let smallestSub = subCandidates.min(by: { ($0.width * $0.height) < ($1.width * $1.height) }) {
+      return smallestSub
+    }
+    return topWindow
+  }
 
   private func redraw() {
     windows.forEach { ($0.contentView as? SelectionContainerView)?.overlayView.needsDisplay = true }
   }
 
-  private func finish(_ region: CGRect?) {
+  private func finish(_ region: CGRect?, matchedCornerRadius: CGFloat?) {
     guard let completion else { return }
     self.completion = nil
     if cursorPushed {
@@ -125,9 +227,11 @@ import QuartzCore
     windows.forEach { $0.orderOut(nil); $0.close(); $0.contentView = nil }
     windows.removeAll()
     start = nil; end = nil
+    isDragging = false; hoveredWindow = nil
+    cornerRadiusCache.removeAll()
     previousApplication?.activate(options: [])
     previousApplication = nil
-    completion(region.map { ($0, identifiers) })
+    completion(region.map { ($0, identifiers, matchedCornerRadius) })
   }
 }
 
@@ -202,6 +306,8 @@ final class SelectionOverlayView: NSView {
 
   override func mouseMoved(with event: NSEvent) {
     NSCursor.crosshair.set()
+    guard let eventWindow = event.window ?? window else { return }
+    selection?.hover(at: RegionSelection.screenPoint(for: event, in: eventWindow))
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -228,11 +334,19 @@ final class SelectionOverlayView: NSView {
   override func cancelOperation(_ sender: Any?) { selection?.cancel() }
 
   override func draw(_ dirtyRect: NSRect) {
-    guard let region = selection?.selectedRegion else {
+    guard let region = selection?.displayedRegion else {
       return
     }
     let local = region.offsetBy(dx: -displayOrigin.x, dy: -displayOrigin.y)
-    let cornerRadius = cornerStyle == .rounded ? min(CaptureCornerStyle.pointRadius, min(local.width, local.height) / 2) : 0
+    let borderLineWidth: CGFloat = 2
+    let casingLineWidth: CGFloat = borderLineWidth + 1
+    let borderOutset = borderLineWidth / 2
+    let edgeInset = casingLineWidth / 2
+    guard bounds.intersects(local.insetBy(dx: -(borderOutset + casingLineWidth), dy: -(borderOutset + casingLineWidth))) else {
+      return
+    }
+    let baseRadius = selection?.activeCornerRadius ?? (cornerStyle == .rounded ? CaptureCornerStyle.pointRadius : 0)
+    let cornerRadius = min(baseRadius, min(local.width, local.height) / 2)
     NSColor.black.withAlphaComponent(0.10).setFill()
     if cornerRadius > 0 {
       NSBezierPath(roundedRect: local, xRadius: cornerRadius, yRadius: cornerRadius).fill()
@@ -240,12 +354,24 @@ final class SelectionOverlayView: NSView {
       NSBezierPath(rect: local).fill()
     }
 
-    NSColor.white.setStroke()
-    let border = cornerRadius > 0
-      ? NSBezierPath(roundedRect: local.insetBy(dx: -0.5, dy: -0.5),
-                     xRadius: cornerRadius + 0.5, yRadius: cornerRadius + 0.5)
-      : NSBezierPath(rect: local.insetBy(dx: -0.5, dy: -0.5))
-    border.lineWidth = 1
+    let strokeRect = local.insetBy(dx: -borderOutset, dy: -borderOutset)
+      .intersection(bounds.insetBy(dx: edgeInset, dy: edgeInset))
+    let strokeRadius = cornerRadius > 0 ? cornerRadius + borderOutset : 0
+    let border = strokeRadius > 0
+      ? NSBezierPath(roundedRect: strokeRect, xRadius: strokeRadius, yRadius: strokeRadius)
+      : NSBezierPath(rect: strokeRect)
+    border.lineCapStyle = .round
+    border.lineJoinStyle = .round
+    border.setLineDash([6, 6], count: 2, phase: 0)
+
+    // Soft dark casing gives each rounded white dash crisp contrast on light backgrounds
+    // without harsh alternating black/white stripes.
+    border.lineWidth = casingLineWidth
+    NSColor.black.withAlphaComponent(0.35).setStroke()
+    border.stroke()
+
+    border.lineWidth = borderLineWidth
+    NSColor.white.withAlphaComponent(0.95).setStroke()
     border.stroke()
 
     let dims = "\(Int(round(region.width))) × \(Int(round(region.height)))"
@@ -254,11 +380,13 @@ final class SelectionOverlayView: NSView {
       .foregroundColor: NSColor.white
     ]
     let size = (dims as NSString).size(withAttributes: attrs)
-    var labelOrigin = CGPoint(x: local.minX, y: max(local.minY - size.height - 10, 8))
+    let pillWidth = size.width + 12
+    let clampedX = min(max(local.minX, 8), max(8, bounds.width - pillWidth - 8))
+    var labelOrigin = CGPoint(x: clampedX, y: max(local.minY - size.height - 10, 8))
     if local.minY - size.height - 10 < 0 {
       labelOrigin.y = min(local.maxY + 6, bounds.height - size.height - 10)
     }
-    let pillRect = CGRect(origin: labelOrigin, size: CGSize(width: size.width + 12, height: size.height + 6))
+    let pillRect = CGRect(origin: labelOrigin, size: CGSize(width: pillWidth, height: size.height + 6))
     NSColor.black.withAlphaComponent(0.65).setFill()
     NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
     (dims as NSString).draw(at: CGPoint(x: pillRect.minX + 6, y: pillRect.minY + 3), withAttributes: attrs)

@@ -5,7 +5,6 @@ struct HistoryListView: View {
   @State private var presentationGeneration = AppState.shared.popup.presentationGeneration
 
   @Preference(.pinTo) private var pinTo
-  @Preference(.previewDelay) private var previewDelay
   @Preference(.showFooter) private var showFooter
 
   private var pinnedItems: [HistoryItemDecorator] {

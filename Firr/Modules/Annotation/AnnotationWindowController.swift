@@ -157,9 +157,7 @@ import UniformTypeIdentifiers
         open(image: try Self.decode(Data(contentsOf: url)))
         return
       }
-      guard let context = CGContext(data: nil, width: 1200, height: 800, bitsPerComponent: 8, bytesPerRow: 0,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw AnnotationRenderer.Failure.cannotRender }
+      guard let context = CGContext.makeSRGB(width: 1200, height: 800) else { throw AnnotationRenderer.Failure.cannotRender }
       context.setFillColor(NSColor.white.cgColor)
       context.fill(CGRect(x: 0, y: 0, width: 1200, height: 800))
       NSGraphicsContext.saveGraphicsState()

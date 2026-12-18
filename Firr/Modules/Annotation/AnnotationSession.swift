@@ -62,15 +62,13 @@ import Observation
 
   func toolStrokeWidths() -> [AnnotationTool: CGFloat] {
     guard persistent else { return strokeWidths }
-    var resolved: [AnnotationTool: CGFloat] = [:]
-    for (rawKey, rawValue) in Preferences[.annotationToolStrokeWidths] {
-      guard let tool = AnnotationTool(rawValue: rawKey),
-            tool != .select, ![.blur, .pixelate, .erase].contains(tool),
-            rawValue.isFinite else { continue }
-      let minWidth: CGFloat = tool.isShape ? 0 : 1
-      resolved[tool] = min(40, max(minWidth, CGFloat(rawValue)))
+    return Self.decodeToolMap(Preferences[.annotationToolStrokeWidths], allow: { $0 != .select && ![.blur, .pixelate, .erase].contains($0) }) { rawValue -> CGFloat? in
+      guard rawValue.isFinite else { return nil }
+      return CGFloat(rawValue)
+    }.reduce(into: [:]) { result, entry in
+      let minWidth: CGFloat = entry.key.isShape ? 0 : 1
+      result[entry.key] = min(40, max(minWidth, entry.value))
     }
-    return resolved
   }
 
   var fontSize: CGFloat {
@@ -96,23 +94,28 @@ import Observation
     return AnnotationTool(rawValue: Preferences[.annotationShapeTool]).flatMap { $0.isShape ? $0 : nil } ?? .rectangle
   }
 
+  private func updateToolPreference<Value: Preferences.Serializable>(
+    _ key: Preferences.Key<[String: Value]>,
+    tool: AnnotationTool,
+    value: Value?
+  ) {
+    guard persistent else { return }
+    var stored = Preferences[key]
+    if let value { stored[tool.rawValue] = value }
+    else { stored.removeValue(forKey: tool.rawValue) }
+    Preferences[key] = stored
+  }
+
   func setColor(_ color: AnnotationColor, for tool: AnnotationTool) {
     guard tool != .select, color.isValid, color.isRainbow != true else { return }
     colors[tool] = color
-    guard persistent else { return }
-    var stored = Preferences[.annotationToolColors]
-    stored[tool.rawValue] = color
-    Preferences[.annotationToolColors] = stored
+    updateToolPreference(.annotationToolColors, tool: tool, value: color)
   }
 
   func setShapeFill(_ color: AnnotationColor?, for tool: AnnotationTool) {
     guard tool.isShape, color?.isValid ?? true else { return }
     shapeFills[tool] = color
-    guard persistent else { return }
-    var stored = Preferences[.annotationShapeFillColors]
-    if let color { stored[tool.rawValue] = color }
-    else { stored.removeValue(forKey: tool.rawValue) }
-    Preferences[.annotationShapeFillColors] = stored
+    updateToolPreference(.annotationShapeFillColors, tool: tool, value: color)
   }
 
   func setStrokeWidth(_ width: CGFloat, for tool: AnnotationTool) {
@@ -120,10 +123,7 @@ import Observation
     let minWidth: CGFloat = tool.isShape ? 0 : 1
     let clamped = min(40, max(minWidth, width))
     strokeWidths[tool] = clamped
-    guard persistent else { return }
-    var stored = Preferences[.annotationToolStrokeWidths]
-    stored[tool.rawValue] = Double(clamped)
-    Preferences[.annotationToolStrokeWidths] = stored
+    updateToolPreference(.annotationToolStrokeWidths, tool: tool, value: Double(clamped))
   }
 
   func setFontSize(_ size: CGFloat) {
@@ -584,6 +584,30 @@ import Observation
   func cancelImageRepair() {
     imageRepairTask?.cancel(); imageRepairTask = nil; imageRepairID = nil; isRepairingImage = false
   }
+  private struct RegionDeletionOutput {
+    var images: [UUID: CGImage] = [:]
+    var resources: [UUID: Data] = [:]
+    var replacements: [UUID: UUID] = [:]
+    var keptLayers: [CanvasImageLayer] = []
+
+    static func shouldDrop(_ layer: CanvasImageLayer, area: CGRect, layers: [CanvasImageLayer]) -> Bool {
+      layers.count > 1 && area.contains(layer.displayBounds)
+        && layers.contains(where: { !area.contains($0.displayBounds) })
+    }
+
+    mutating func appendRepaired(_ repaired: CGImage?, for layer: CanvasImageLayer) throws {
+      guard let repaired else {
+        keptLayers.append(layer)
+        return
+      }
+      let replacement = UUID()
+      resources[replacement] = try AnnotationRenderer.pngData(for: repaired)
+      images[replacement] = repaired
+      replacements[layer.id] = replacement
+      keptLayers.append(CanvasImageLayer(id: replacement, frame: layer.frame, rotation: layer.rotation, contentMask: layer.contentMask))
+    }
+  }
+
   /// UI deletion prepares pixels without blocking AppKit; synchronous document
   /// operations remain available to importers and tests.
   func requestDeleteSelection() {
@@ -599,33 +623,20 @@ import Observation
     imageRepairTask = Task { [weak self] in
       do {
         let renderer = AnnotationRenderer()
-        var newImages: [UUID: CGImage] = [:], newResources: [UUID: Data] = [:], replacements: [UUID: UUID] = [:]
-        var keptLayers: [CanvasImageLayer] = []
+        var output = RegionDeletionOutput()
         for layer in updated.layers {
           try Task.checkCancellation()
-          if updated.layers.count > 1, area.contains(layer.displayBounds),
-             updated.layers.contains(where: { !area.contains($0.displayBounds) }) {
-            continue
-          }
-          guard layer.displayBounds.intersects(area) else {
-            keptLayers.append(layer)
-            continue
-          }
+          if RegionDeletionOutput.shouldDrop(layer, area: area, layers: updated.layers) { continue }
+          guard layer.displayBounds.intersects(area) else { output.keptLayers.append(layer); continue }
           guard let source = sources[layer.id] else { throw ImageAssetStore.Failure.invalidImage }
-          guard let repaired = try await renderer.repairRegionAsync(area, in: source, layer: layer) else {
-            keptLayers.append(layer)
-            continue
-          }
-          let replacement = UUID()
-          newResources[replacement] = try AnnotationRenderer.pngData(for: repaired); newImages[replacement] = repaired
-          replacements[layer.id] = replacement
-          keptLayers.append(CanvasImageLayer(id: replacement, frame: layer.frame, rotation: layer.rotation, contentMask: layer.contentMask))
+          let repaired = try await renderer.repairRegionAsync(area, in: source, layer: layer)
+          try output.appendRepaired(repaired, for: layer)
         }
-        updated.layers = keptLayers
+        updated.layers = output.keptLayers
         try Task.checkCancellation()
         guard let self, self.imageRepairID == id else { return }
         guard self.revision == startingRevision, self.selectionRegion == region, self.tool == .select else { self.cancelImageRepair(); return }
-        self.commitRegionDeletion(area, updated: updated, images: newImages, resources: newResources, replacements: replacements)
+        self.commitRegionDeletion(area, updated: updated, images: output.images, resources: output.resources, replacements: output.replacements)
         self.lastCompletedImageRepair = id
         self.cancelImageRepair()
       } catch {
@@ -643,32 +654,18 @@ import Observation
     updated.layers = imageLayers
     updated.canvasSize = bounds.size
     let renderer = AnnotationRenderer()
-    var newImages: [UUID: CGImage] = [:], newResources: [UUID: Data] = [:], replacements: [UUID: UUID] = [:]
-    var keptLayers: [CanvasImageLayer] = []
+    var output = RegionDeletionOutput()
     do {
       for layer in updated.layers {
-        if updated.layers.count > 1, area.contains(layer.displayBounds),
-           updated.layers.contains(where: { !area.contains($0.displayBounds) }) {
-          continue
-        }
-        guard layer.displayBounds.intersects(area) else {
-          keptLayers.append(layer)
-          continue
-        }
+        if RegionDeletionOutput.shouldDrop(layer, area: area, layers: updated.layers) { continue }
+        guard layer.displayBounds.intersects(area) else { output.keptLayers.append(layer); continue }
         guard let source = sourceImages[layer.id] else { throw ImageAssetStore.Failure.invalidImage }
-        guard let repaired = try renderer.repairRegion(area, in: source, layer: layer) else {
-          keptLayers.append(layer)
-          continue
-        }
-        let id = UUID()
-        newResources[id] = try AnnotationRenderer.pngData(for: repaired)
-        newImages[id] = repaired
-        replacements[layer.id] = id
-        keptLayers.append(CanvasImageLayer(id: id, frame: layer.frame, rotation: layer.rotation, contentMask: layer.contentMask))
+        let repaired = try renderer.repairRegion(area, in: source, layer: layer)
+        try output.appendRepaired(repaired, for: layer)
       }
-      updated.layers = keptLayers
+      updated.layers = output.keptLayers
     } catch { message = error.localizedDescription; return }
-    commitRegionDeletion(area, updated: updated, images: newImages, resources: newResources, replacements: replacements)
+    commitRegionDeletion(area, updated: updated, images: output.images, resources: output.resources, replacements: output.replacements)
   }
   private func commitRegionDeletion(_ area: CGRect, updated input: AnnotationDocument, images newImages: [UUID: CGImage],
                                     resources newResources: [UUID: Data], replacements: [UUID: UUID]) {
@@ -1969,32 +1966,22 @@ import Observation
     }
     commitDrawing(updated, containing: updated.marks[i], name: NSLocalizedString("Edit text", comment: ""))
   }
-  func flipImage(horizontal: Bool = true) {
-    let w = image.width, h = image.height
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+  private func transformImage(
+    width: Int,
+    height: Int,
+    actionName: String,
+    draw: (CGContext) -> Void,
+    mapPoint: (CGPoint) -> CGPoint
+  ) {
+    guard let context = CGContext.makeSRGB(width: width, height: height) else { return }
     context.saveGState()
-    if horizontal {
-      context.translateBy(x: CGFloat(w), y: 0)
-      context.scaleBy(x: -1, y: 1)
-    } else {
-      context.translateBy(x: 0, y: CGFloat(h))
-      context.scaleBy(x: 1, y: -1)
-    }
-    context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    draw(context)
     context.restoreGState()
-    guard let flipped = context.makeImage() else { return }
+    guard let transformed = context.makeImage() else { return }
 
     var updated = document
-    if horizontal {
-      for i in updated.marks.indices {
-        updated.marks[i].mapGeometry { CGPoint(x: CGFloat(w) - $0.x, y: $0.y) }
-      }
-    } else {
-      for i in updated.marks.indices {
-        updated.marks[i].mapGeometry { CGPoint(x: $0.x, y: CGFloat(h) - $0.y) }
-      }
+    for i in updated.marks.indices {
+      updated.marks[i].mapGeometry(mapPoint)
     }
     let grouping = undoManager.groupingLevel == 0
     if grouping { undoManager.beginUndoGrouping() }
@@ -2004,56 +1991,56 @@ import Observation
       target.sourceImages[currentPrimaryID] = oldImage
       target.image = oldImage
     }
-    undoManager.setActionName(NSLocalizedString("Flip image", comment: ""))
+    undoManager.setActionName(actionName)
     if grouping { undoManager.endUndoGrouping() }
-    sourceImages[currentPrimaryID] = flipped
-    image = flipped
-    replaceDocument(updated, name: NSLocalizedString("Flip image", comment: ""))
+    sourceImages[currentPrimaryID] = transformed
+    image = transformed
+    replaceDocument(updated, name: actionName)
+  }
+
+  func flipImage(horizontal: Bool = true) {
+    let w = image.width, h = image.height
+    transformImage(
+      width: w,
+      height: h,
+      actionName: NSLocalizedString("Flip image", comment: ""),
+      draw: { context in
+        if horizontal {
+          context.translateBy(x: CGFloat(w), y: 0)
+          context.scaleBy(x: -1, y: 1)
+        } else {
+          context.translateBy(x: 0, y: CGFloat(h))
+          context.scaleBy(x: 1, y: -1)
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      },
+      mapPoint: horizontal
+        ? { CGPoint(x: CGFloat(w) - $0.x, y: $0.y) }
+        : { CGPoint(x: $0.x, y: CGFloat(h) - $0.y) }
+    )
   }
 
   func rotateImage(clockwise: Bool = true) {
     cancelPrivacyRedaction()
     let w = image.width, h = image.height
-    let newW = h, newH = w
-    guard let context = CGContext(data: nil, width: newW, height: newH, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-    context.saveGState()
-    if clockwise {
-      context.translateBy(x: CGFloat(newW), y: 0)
-      context.rotate(by: .pi / 2)
-      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-    } else {
-      context.translateBy(x: 0, y: CGFloat(newH))
-      context.rotate(by: -.pi / 2)
-      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-    }
-    context.restoreGState()
-    guard let rotated = context.makeImage() else { return }
-
-    var updated = document
-    if clockwise {
-      for i in updated.marks.indices {
-        updated.marks[i].mapGeometry { CGPoint(x: CGFloat(h) - $0.y, y: $0.x) }
-      }
-    } else {
-      for i in updated.marks.indices {
-        updated.marks[i].mapGeometry { CGPoint(x: $0.y, y: CGFloat(w) - $0.x) }
-      }
-    }
-    let grouping = undoManager.groupingLevel == 0
-    if grouping { undoManager.beginUndoGrouping() }
-    let oldImage = image
-    let currentPrimaryID = primaryID
-    undoManager.registerUndo(withTarget: self) { target in
-      target.sourceImages[currentPrimaryID] = oldImage
-      target.image = oldImage
-    }
-    undoManager.setActionName(NSLocalizedString("Rotate image", comment: ""))
-    if grouping { undoManager.endUndoGrouping() }
-    sourceImages[currentPrimaryID] = rotated
-    image = rotated
-    replaceDocument(updated, name: NSLocalizedString("Rotate image", comment: ""))
+    transformImage(
+      width: h,
+      height: w,
+      actionName: NSLocalizedString("Rotate image", comment: ""),
+      draw: { context in
+        if clockwise {
+          context.translateBy(x: CGFloat(h), y: 0)
+          context.rotate(by: .pi / 2)
+        } else {
+          context.translateBy(x: 0, y: CGFloat(w))
+          context.rotate(by: -.pi / 2)
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      },
+      mapPoint: clockwise
+        ? { CGPoint(x: CGFloat(h) - $0.y, y: $0.x) }
+        : { CGPoint(x: $0.y, y: CGFloat(w) - $0.x) }
+    )
   }
 
   var editableImageEffect: AnnotationMark? {

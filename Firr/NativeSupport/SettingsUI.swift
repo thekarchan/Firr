@@ -143,6 +143,58 @@ import SwiftUI
     }
   }
 
+  struct NumericStepperRow: View {
+    let titleKey: LocalizedStringKey
+    let tableName: String
+    let tooltip: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let step: Int
+    private let formatter: NumberFormatter
+
+    init(
+      _ titleKey: LocalizedStringKey,
+      tableName: String,
+      tooltip: String,
+      value: Binding<Int>,
+      range: ClosedRange<Int>,
+      formatterRange: ClosedRange<Int>? = nil,
+      step: Int = 1
+    ) {
+      self.titleKey = titleKey
+      self.tableName = tableName
+      self.tooltip = tooltip
+      self._value = value
+      self.range = range
+      self.step = step
+      let fmt = NumberFormatter()
+      let bounds = formatterRange ?? range
+      fmt.minimum = NSNumber(value: bounds.lowerBound)
+      fmt.maximum = NSNumber(value: bounds.upperBound)
+      self.formatter = fmt
+    }
+
+    var body: some View {
+      SettingsUI.Row {
+        Text(titleKey, tableName: tableName)
+          .help(tooltip)
+      } control: {
+        HStack(spacing: 8) {
+          TextField("", value: $value, formatter: formatter)
+            .frame(width: 70, height: 24)
+            .multilineTextAlignment(.trailing)
+            .help(tooltip)
+            .accessibilityLabel(Text(titleKey, tableName: tableName))
+          Stepper("", value: $value, in: range, step: step)
+            .labelsHidden()
+            .frame(height: 24)
+            .accessibilityLabel(Text(titleKey, tableName: tableName))
+        }
+        .frame(height: 24)
+      }
+    }
+  }
+
   struct Row<Label: View, Control: View>: View {
     let label: Label
     let control: Control

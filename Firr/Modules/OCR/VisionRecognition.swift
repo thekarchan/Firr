@@ -249,9 +249,12 @@ nonisolated enum VisionRecognition {
                                          timings: initialTimings, detectBarcode: detectBarcode, options: options).response
   }
 
-  @concurrent private static func detectBarcodes(image: CGImage, orientation: CGImagePropertyOrientation) async throws -> String {
-    try Task.checkCancellation()
-    let request = VNDetectBarcodesRequest()
+  @concurrent private static func performVisionRequest<R: VNRequest, T>(
+    _ request: R,
+    on image: CGImage,
+    orientation: CGImagePropertyOrientation,
+    extract: (R) -> T
+  ) async throws -> T {
     let cancellation = OSAllocatedUnfairLock(uncheckedState: request)
     return try await withTaskCancellationHandler {
       try autoreleasepool {
@@ -260,10 +263,17 @@ nonisolated enum VisionRecognition {
         do { try handler.perform([request]) }
         catch { try Task.checkCancellation(); throw error }
         try Task.checkCancellation()
-        return (request.results ?? []).compactMap(\.payloadStringValue).joined(separator: "\n")
+        return extract(request)
       }
     } onCancel: {
       cancellation.withLock { $0.cancel() }
+    }
+  }
+
+  @concurrent private static func detectBarcodes(image: CGImage, orientation: CGImagePropertyOrientation) async throws -> String {
+    try Task.checkCancellation()
+    return try await performVisionRequest(VNDetectBarcodesRequest(), on: image, orientation: orientation) { request in
+      (request.results ?? []).compactMap(\.payloadStringValue).joined(separator: "\n")
     }
   }
 
@@ -299,25 +309,14 @@ nonisolated enum VisionRecognition {
     request.recognitionLevel = .accurate
     request.automaticallyDetectsLanguage = true
     request.usesLanguageCorrection = false
-    let cancellation = OSAllocatedUnfairLock(uncheckedState: request)
     let performStart = ContinuousClock.now
-    let boxes: [TextBoundingBox] = try await withTaskCancellationHandler {
-      try autoreleasepool {
-        try Task.checkCancellation()
-        let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
-        do { try handler.perform([request]) }
-        catch { try Task.checkCancellation(); throw error }
-        try Task.checkCancellation()
-        guard let observations = request.results else { return [] }
-        return observations.map { obs in
-          TextBoundingBox(x: Double(obs.boundingBox.minX),
-                          y: Double(1 - obs.boundingBox.maxY),
-                          width: Double(obs.boundingBox.width),
-                          height: Double(obs.boundingBox.height))
-        }
+    let boxes: [TextBoundingBox] = try await performVisionRequest(request, on: image, orientation: orientation) { request in
+      (request.results ?? []).map { obs in
+        TextBoundingBox(x: Double(obs.boundingBox.minX),
+                        y: Double(1 - obs.boundingBox.maxY),
+                        width: Double(obs.boundingBox.width),
+                        height: Double(obs.boundingBox.height))
       }
-    } onCancel: {
-      cancellation.withLock { $0.cancel() }
     }
     timings["perform"] = ActionTiming.milliseconds(since: performStart)
     return OCRWorkerResponse(text: nil, boxes: boxes, timings: timings, diagnostics: .init(primary: .vision, engine: .vision))

@@ -1,7 +1,13 @@
 import SwiftUI
 
-struct IgnorePasteboardTypesSettingsView: View {
-  @Preference(.ignoredPasteboardTypes) private var ignoredPasteboardTypes
+struct IgnoreEditableListView<Trailing: View>: View {
+  let items: [String]
+  let placeholder: String
+  let descriptionKey: LocalizedStringKey
+  let onAdd: (String) -> Void
+  let onReplace: (String, String) -> Void
+  let onRemove: (String) -> Void
+  @ViewBuilder let trailingControl: () -> Trailing
 
   @FocusState private var focus: String.ID?
   @State private var edit = ""
@@ -10,63 +16,73 @@ struct IgnorePasteboardTypesSettingsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       List(selection: $selection) {
-        ForEach(ignoredPasteboardTypes.sorted()) { type in
+        ForEach(items) { item in
           TextField("", text: Binding(
-            get: { type },
+            get: { item },
             set: {
-              guard !$0.isEmpty, type != $0 else { return }
+              guard !$0.isEmpty, item != $0 else { return }
               edit = $0
             })
           )
           .frame(height: 32)
           .padding(.horizontal, 5)
           .onSubmit {
-            remove(type)
-            ignoredPasteboardTypes.insert(edit)
+            onReplace(item, edit)
           }
-          .focused($focus, equals: type)
+          .focused($focus, equals: item)
         }
       }
       .clipShape(RoundedRectangle(cornerRadius: 8))
       .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.15), lineWidth: 1))
-      .onDeleteCommand {
-        remove(selection)
-      }
+      .onDeleteCommand { onRemove(selection) }
 
       HStack {
         ControlGroup {
           Button("", systemImage: "plus") {
-            ignoredPasteboardTypes.insert("xxx.yyy.zzz")
-            focus = "xxx.yyy.zzz"
+            onAdd(placeholder)
+            focus = placeholder
           }
           Button("", systemImage: "minus") {
-            remove(selection)
+            onRemove(selection)
           }
           .disabled(selection.isEmpty)
         }
         .frame(width: 50)
 
         Spacer()
-
-        Button {
-          Preferences.reset(.ignoredPasteboardTypes)
-        } label: {
-          Text("IgnoredPasteboardTypesReset", tableName: "IgnoreSettings")
-        }
+        trailingControl()
       }
 
-      Text("IgnoredPasteboardTypesDescription", tableName: "IgnoreSettings")
+      Text(descriptionKey, tableName: "IgnoreSettings")
         .fixedSize(horizontal: false, vertical: true)
         .font(.caption)
         .foregroundStyle(.secondary)
     }
     .padding(12)
   }
+}
 
-  private func remove(_ type: String?) {
-    guard let type else { return }
+struct IgnorePasteboardTypesSettingsView: View {
+  @Preference(.ignoredPasteboardTypes) private var ignoredPasteboardTypes
 
-    ignoredPasteboardTypes.remove(type)
+  var body: some View {
+    IgnoreEditableListView(
+      items: ignoredPasteboardTypes.sorted(),
+      placeholder: "xxx.yyy.zzz",
+      descriptionKey: "IgnoredPasteboardTypesDescription",
+      onAdd: { ignoredPasteboardTypes.insert($0) },
+      onReplace: { old, new in
+        ignoredPasteboardTypes.remove(old)
+        ignoredPasteboardTypes.insert(new)
+      },
+      onRemove: { ignoredPasteboardTypes.remove($0) }
+    ) {
+      Button {
+        Preferences.reset(.ignoredPasteboardTypes)
+      } label: {
+        Text("IgnoredPasteboardTypesReset", tableName: "IgnoreSettings")
+      }
+    }
   }
 }
 
