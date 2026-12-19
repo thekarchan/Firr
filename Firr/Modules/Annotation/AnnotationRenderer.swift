@@ -375,7 +375,7 @@ import UniformTypeIdentifiers
   func png(image: CGImage, marks: [AnnotationMark]) throws -> Data {
     try Self.pngData(for: render(image: image, marks: marks))
   }
-  static func pngData(for image: CGImage) throws -> Data {
+  nonisolated static func pngData(for image: CGImage) throws -> Data {
     let data = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
       throw Failure.cannotEncode
@@ -569,6 +569,31 @@ import UniformTypeIdentifiers
     var strokedIDs = Set<UUID>()
     try drawMarks([mark], image: image, in: context, bounds: expanded, spotlightGeo: spotlightGeometry(for: [mark]),
                   spotlightMaskDrawn: &maskDrawn, strokedSpotlightIDs: &strokedIDs)
+  }
+
+  func drawCachedOutput(_ cached: CGImage, size: CGSize, in context: CGContext) {
+    drawImage(cached, in: CGRect(origin: .zero, size: size), context: context)
+  }
+
+  func drawDraftMark(_ mark: AnnotationMark, image: CGImage, document: AnnotationDocument,
+                     images: [UUID: CGImage]?, in context: CGContext) throws {
+    let geometry = document.geometry(for: CGSize(width: image.width, height: image.height))
+    context.saveGState()
+    defer { context.restoreGState() }
+    let isLayered = images != nil && document.canvasSize != nil
+    if document.crop != nil, !isLayered || document.layers.count <= 1 {
+      let cropRadius = document.resolvedImageCornerRadius(for: geometry.contentRect.size)
+      if cropRadius > 0 {
+        context.addPath(CGPath(roundedRect: geometry.contentRect, cornerWidth: cropRadius, cornerHeight: cropRadius, transform: nil))
+        context.clip()
+      } else {
+        context.clip(to: geometry.contentRect)
+      }
+    } else {
+      context.clip(to: geometry.contentRect)
+    }
+    context.translateBy(x: geometry.inset - geometry.crop.minX, y: geometry.inset - geometry.crop.minY)
+    try draw(mark, image: image, in: context)
   }
 
   private func draw(_ mark: AnnotationMark, image: CGImage, in context: CGContext, hidingMeasurementLabel: Bool = false) throws {

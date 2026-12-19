@@ -212,6 +212,16 @@ struct AnnotationCanvasView: NSViewRepresentable {
   private var movingRegionBounds: CGRect?
   private var pointer: CGPoint?
   private var tracking: NSTrackingArea?
+  private var checkerboardRectsCache: (rect: CGRect, rects: [CGRect])?
+  private struct DraftBaseCache {
+    let document: AnnotationDocument
+    let sourceID: ObjectIdentifier
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let hiddenLabelID: UUID?
+    let image: CGImage
+  }
+  private var draftBaseCache: DraftBaseCache?
   private var canManipulateSelection: Bool {
     !session.isEditingAnnotation && (session.tool == .select ||
       (session.tool == .ruler && session.selectedMarks.count == 1 && session.selectedMarks.first?.tool == .ruler) ||
@@ -1022,12 +1032,8 @@ struct AnnotationCanvasView: NSViewRepresentable {
       else if mark.tool == .crop { session.cropImages(to: mark.rect) }
       else {
         let dragDist = dragStart.map { hypot(point.x - $0.x, point.y - $0.y) * scale } ?? 0
-        let isRealShape = mark.tool.isShape && abs(mark.rect.width) >= 5 && abs(mark.rect.height) >= 5 && dragDist >= 5
-        let isRealArrow = mark.tool == .arrow && mark.measuredDistance >= 6 && dragDist >= 6
-        let isRealFreeDraw = mark.tool == .freeDraw && (mark.points.count >= 4 || dragDist >= 6) && (abs(mark.rect.width) >= 5 || abs(mark.rect.height) >= 5)
         let isSpotlightDrag = mark.tool == .spotlight && dragDist >= 5
-        let isRealSpotlight = isSpotlightDrag && mark.rect.width >= 1 && mark.rect.height >= 1
-        let isRealDrawing = isRealShape || isRealArrow || isRealFreeDraw || isRealSpotlight
+        let isRealDrawing = isRealDrawnMark(mark, dragDist: dragDist)
 
         let candidateID = lastDrawnShapeID ?? session.lastDrawnShapeID ?? (session.tool.isShapeOrDrawnTool ? session.selectedMarkIDs.first : nil)
         if !isRealDrawing, !isSpotlightDrag, let previous = session.marks.first(where: { $0.id == candidateID }),
@@ -1059,9 +1065,27 @@ struct AnnotationCanvasView: NSViewRepresentable {
       }
     }
     draft = nil; dragStart = nil; movingID = nil; moveDelta = .zero; alignmentGuides = []; shiftToggleHit = nil; duplicationIDs = nil; isDuplicating = false; pendingImageSelectionStart = nil
+    draftBaseCache = nil
     if spaceHeld || session.isSpaceHeld { NSCursor.openHand.set() }
     else { idleCursor(at: convert(event.locationInWindow, from: nil), modifiers: event.modifierFlags).set() }
     needsDisplay = true
+  }
+  private func isRealDrawnMark(_ mark: AnnotationMark, dragDist: CGFloat) -> Bool {
+    let isRealShape = mark.tool.isShape && abs(mark.rect.width) >= 5 && abs(mark.rect.height) >= 5 && dragDist >= 5
+    let isRealArrow = mark.tool == .arrow && mark.measuredDistance >= 6 && dragDist >= 6
+    let isRealFreeDraw = mark.tool == .freeDraw && (mark.points.count >= 4 || dragDist >= 6) && (abs(mark.rect.width) >= 5 || abs(mark.rect.height) >= 5)
+    let isRealSpotlight = mark.tool == .spotlight && dragDist >= 5 && mark.rect.width >= 1 && mark.rect.height >= 1
+    return isRealShape || isRealArrow || isRealFreeDraw || isRealSpotlight
+  }
+  private func commitPendingDrawnDraft() {
+    guard let mark = presentedDraft,
+          ![.blur, .pixelate, .erase, .crop, .ocr, .capture].contains(mark.tool),
+          let end = mark.points.last else { return }
+    let dragDist = dragStart.map { hypot(end.x - $0.x, end.y - $0.y) * scale } ?? 0
+    let isRealDrawing = isRealDrawnMark(mark, dragDist: dragDist)
+    if isRealDrawing || (!mark.tool.isShapeOrDrawnTool && (abs(mark.rect.width) >= 1 || abs(mark.rect.height) >= 1)) {
+      session.add(mark)
+    }
   }
   private func isEffectEditClick(_ event: NSEvent) -> Bool {
     guard !pointerDragged, let start = dragStart, event.modifierFlags.intersection([.command, .option, .shift]).isEmpty else { return false }
@@ -1156,6 +1180,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
     let hasSelection = session.selectionRegion != nil || session.selectedID != nil ||
       !session.selectedIDs.isEmpty || !session.selectedImageIDs.isEmpty
     guard hasSelection || draft != nil || movingID != nil || isManipulatingShapeNode || rotationCenter != nil || session.tool != .select else { return false }
+    commitPendingDrawnDraft()
     cancelDraft(); session.select(nil); session.tool = .select
     return true
   }
@@ -1344,6 +1369,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
     rulerPreview = nil; rulerEndpointDrag = nil
     arrowNodeDrag = nil
     draft = nil; dragStart = nil; movingID = nil; tailID = nil; tailPoint = nil; moveDelta = .zero; selectionStart = nil; pendingImageSelectionStart = nil; panStart = nil
+    draftBaseCache = nil
     if restoreCursor { Self.cursor(for: session.tool).set(); window?.invalidateCursorRects(for: self) }
     rotationCenter = nil; rotationPointer = nil; rotationDelta = 0; rotationAccumulated = 0
     resizeHandle = nil; resizeBounds = nil; resizePoint = nil; resizingRegion = false; resizePointerOffset = .zero
@@ -1426,26 +1452,76 @@ struct AnnotationCanvasView: NSViewRepresentable {
     text.draw(at: CGPoint(x: x + 7, y: y + 4), withAttributes: attributes)
   }
 
+  private func checkerboardRects(for visibleCanvas: CGRect, checkerSize: CGFloat) -> [CGRect] {
+    if let cached = checkerboardRectsCache, cached.rect == visibleCanvas {
+      return cached.rects
+    }
+    let rows = Int(floor(visibleCanvas.minY / checkerSize))..<Int(ceil(visibleCanvas.maxY / checkerSize))
+    let columns = Int(floor(visibleCanvas.minX / checkerSize))..<Int(ceil(visibleCanvas.maxX / checkerSize))
+    var rects: [CGRect] = []
+    rects.reserveCapacity((rows.count * columns.count + 1) / 2)
+    for row in rows {
+      let y = CGFloat(row) * checkerSize
+      let startCol = columns.lowerBound + ((columns.lowerBound + row).isMultiple(of: 2) ? 0 : 1)
+      for column in stride(from: startCol, to: columns.upperBound, by: 2) {
+        rects.append(CGRect(x: CGFloat(column) * checkerSize, y: y, width: checkerSize, height: checkerSize))
+      }
+    }
+    if visibleCanvas == bounds {
+      checkerboardRectsCache = (visibleCanvas, rects)
+    }
+    return rects
+  }
+
+  private func cachedDraftBaseImage(for document: AnnotationDocument, images: [UUID: CGImage]) -> CGImage? {
+    let backingScale = window?.backingScaleFactor ?? session.backingScaleFactor
+    let pixelWidth = Int(ceil(imageRect.width * backingScale))
+    let pixelHeight = Int(ceil(imageRect.height * backingScale))
+    guard pixelWidth >= 1, pixelHeight >= 1, pixelWidth <= 4096, pixelHeight <= 4096 else { return nil }
+    let sourceID = ObjectIdentifier(session.image)
+    if let cache = draftBaseCache,
+       cache.document == document,
+       cache.sourceID == sourceID,
+       cache.pixelWidth == pixelWidth,
+       cache.pixelHeight == pixelHeight,
+       cache.hiddenLabelID == editingRulerID {
+      return cache.image
+    }
+    guard let bitmap = CGContext.makeSRGB(width: pixelWidth, height: pixelHeight) else { return nil }
+    bitmap.translateBy(x: 0, y: CGFloat(pixelHeight))
+    bitmap.scaleBy(x: CGFloat(pixelWidth) / geometry.size.width, y: -CGFloat(pixelHeight) / geometry.size.height)
+    do {
+      try renderer.drawOutput(image: session.image, document: document, in: bitmap, images: images,
+                              hiddenMeasurementLabelID: editingRulerID)
+    } catch {
+      return nil
+    }
+    guard let rendered = bitmap.makeImage() else { return nil }
+    draftBaseCache = DraftBaseCache(
+      document: document,
+      sourceID: sourceID,
+      pixelWidth: pixelWidth,
+      pixelHeight: pixelHeight,
+      hiddenLabelID: editingRulerID,
+      image: rendered
+    )
+    return rendered
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
     context.saveGState()
     defer { context.restoreGState() }
     let visibleCanvas = bounds.intersection(dirtyRect)
     context.clip(to: visibleCanvas)
-    let checkerSize: CGFloat = 12 * 0.7
     if !visibleCanvas.isEmpty {
+      let checkerSize: CGFloat = 12 * 0.7
       context.saveGState()
       context.clip(to: visibleCanvas)
-      NSColor.textBackgroundColor.setFill(); visibleCanvas.fill()
+      NSColor.textBackgroundColor.setFill()
+      context.fill(visibleCanvas)
       NSColor.labelColor.withAlphaComponent(0.12).setFill()
-      let rows = Int(floor(visibleCanvas.minY / checkerSize))..<Int(ceil(visibleCanvas.maxY / checkerSize))
-      let columns = Int(floor(visibleCanvas.minX / checkerSize))..<Int(ceil(visibleCanvas.maxX / checkerSize))
-      for row in rows {
-        for column in columns where (column + row).isMultiple(of: 2) {
-          CGRect(x: CGFloat(column) * checkerSize, y: CGFloat(row) * checkerSize,
-                 width: checkerSize, height: checkerSize).fill()
-        }
-      }
+      context.fill(checkerboardRects(for: visibleCanvas, checkerSize: checkerSize))
       context.restoreGState()
     }
     context.saveGState()
@@ -1474,12 +1550,39 @@ struct AnnotationCanvasView: NSViewRepresentable {
     if let id = editingTextID { document.marks.removeAll { $0.id == id } }
     if session.tool == .ruler, let rulerPreview { document.marks.append(rulerPreview) }
     let draft = presentedDraft
-    if let draft, ![.blur, .pixelate, .erase, .crop, .ocr, .capture].contains(draft.tool) { document.marks.append(draft) }
-    document = renderer.prepareRepairPreview(image: session.image, document: document, revision: session.revision) { [weak self] in
-      self?.needsDisplay = true
+    let canUseDraftBaseCache: Bool
+    if let draft,
+       ![.blur, .pixelate, .erase, .crop, .ocr, .capture, .spotlight].contains(draft.tool),
+       draft.resolvedMagnification == nil,
+       !document.border,
+       !document.marks.contains(where: { $0.solidRedaction == true || $0.resolvedMagnification != nil }) {
+      canUseDraftBaseCache = true
+    } else {
+      canUseDraftBaseCache = false
+      if draft == nil { draftBaseCache = nil }
     }
-    do { try renderer.drawOutput(image: session.image, document: document, in: context, images: images, hiddenMeasurementLabelID: editingRulerID) }
-    catch { session.message = error.localizedDescription }
+    if canUseDraftBaseCache, let draft {
+      let baseDocument = renderer.prepareRepairPreview(image: session.image, document: document, revision: session.revision) { [weak self] in
+        self?.needsDisplay = true
+      }
+      if let cachedBase = cachedDraftBaseImage(for: baseDocument, images: images) {
+        renderer.drawCachedOutput(cachedBase, size: geometry.size, in: context)
+        do { try renderer.drawDraftMark(draft, image: session.image, document: baseDocument, images: images, in: context) }
+        catch { session.message = error.localizedDescription }
+      } else {
+        var fullDocument = baseDocument
+        fullDocument.marks.append(draft)
+        do { try renderer.drawOutput(image: session.image, document: fullDocument, in: context, images: images, hiddenMeasurementLabelID: editingRulerID) }
+        catch { session.message = error.localizedDescription }
+      }
+    } else {
+      if let draft, ![.blur, .pixelate, .erase, .crop, .ocr, .capture].contains(draft.tool) { document.marks.append(draft) }
+      document = renderer.prepareRepairPreview(image: session.image, document: document, revision: session.revision) { [weak self] in
+        self?.needsDisplay = true
+      }
+      do { try renderer.drawOutput(image: session.image, document: document, in: context, images: images, hiddenMeasurementLabelID: editingRulerID) }
+      catch { session.message = error.localizedDescription }
+    }
     context.translateBy(x: geometry.inset - geometry.crop.minX, y: geometry.inset - geometry.crop.minY)
     if let mark = draft ?? rulerPreview,
        let expanded = try? session.expandedDrawingBounds(for: mark), expanded != session.bounds {

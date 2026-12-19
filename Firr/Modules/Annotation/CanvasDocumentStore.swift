@@ -22,18 +22,24 @@ import Darwin
   }
   func write(_ archive: CanvasArchive, key: String, draft: Bool = false) throws {
     let url = try location(key, draft: draft)
+    try Self.writeValidatedArchive(archive.validated(), to: url, root: root, byteLimit: byteLimit)
+  }
+  nonisolated static func writeValidatedArchive(_ archive: CanvasArchive, to url: URL, root: URL, byteLimit: Int64) throws {
     if let existing = try? Data(contentsOf: url, options: .mappedIfSafe),
       let header = try? PropertyListDecoder().decode(Header.self, from: existing), header.version > CanvasArchive.currentVersion {
       throw Failure.unsupportedVersion(header.version)
     }
     let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
-    let data = try encoder.encode(archive.validated())
+    let data = try encoder.encode(archive)
     let previousBytes = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-    let existingBytes = byteCount - previousBytes
+    let existingBytes = directoryByteCount(at: root) - previousBytes
     // Existing over-budget stores stay readable. A smaller replacement is allowed.
     guard Int64(data.count) <= max(byteLimit - existingBytes, previousBytes) else { throw Failure.quotaExceeded }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: url, options: .atomic)
+  }
+  func draftLocation(for key: String) throws -> URL {
+    try location(key, draft: true)
   }
   /// Persist edit data before publishing history. Restore the old document if publication fails.
   func withStoredArchive<T>(_ archive: CanvasArchive, key: String, publish: () throws -> T) throws -> T {
@@ -101,14 +107,15 @@ import Darwin
       return values.isRegularFile == true && values.isSymbolicLink != true
     }
   }
-  var byteCount: Int64 {
+  var byteCount: Int64 { Self.directoryByteCount(at: root) }
+  nonisolated private static func directoryByteCount(at root: URL) -> Int64 {
     guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
     return entries.compactMap { $0 as? URL }.reduce(0) { sum, url in
       guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { return sum }
       return sum + Int64(values.fileSize ?? 0)
     }
   }
-  private struct Header: Decodable { let version: Int }
+  nonisolated private struct Header: Decodable { let version: Int }
   private func location(_ key: String, draft: Bool) throws -> URL {
     guard (draft && UUID(uuidString: key) != nil) || (!draft && ImageAssetStore.isHexDigest(key)) else {
       throw ImageAssetStore.Failure.invalidPath

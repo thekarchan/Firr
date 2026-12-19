@@ -614,8 +614,38 @@ import UniformTypeIdentifiers
     draftTask = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
       guard let self, !self.closing else { return }
-      do { try CanvasDocumentStore.shared.write(self.session.archive(), key: self.draftID.uuidString, draft: true) }
-      catch {
+      let snapshot = self.session.prepareDraftSnapshot()
+      let key = self.draftID.uuidString
+      let store = CanvasDocumentStore.shared
+      let storeRoot = store.root
+      let byteLimit = store.byteLimit
+      do {
+        if !snapshot.missingImages.isEmpty {
+          let encoded = try await Task.detached(priority: .utility) { () throws -> [UUID: Data] in
+            var newlyEncoded: [UUID: Data] = [:]
+            for (id, image) in snapshot.missingImages {
+              try Task.checkCancellation()
+              newlyEncoded[id] = try AnnotationRenderer.pngData(for: image)
+            }
+            return newlyEncoded
+          }.value
+          guard !Task.isCancelled, !self.closing else { return }
+          self.session.cacheEncodedResources(encoded)
+        }
+        guard !Task.isCancelled, !self.closing else { return }
+        let validated = try self.session.archive().validated()
+        let url = try store.draftLocation(for: key)
+        try await Task.detached(priority: .utility) {
+          try Task.checkCancellation()
+          try CanvasDocumentStore.writeValidatedArchive(validated, to: url, root: storeRoot, byteLimit: byteLimit)
+        }.value
+        if self.closing {
+          store.removeDraft(self.draftID)
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !self.closing else { return }
         LocalDiagnostics.shared.error(error, component: .storage)
         self.session.message = error.localizedDescription
       }

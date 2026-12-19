@@ -55,6 +55,72 @@ extension NativeApplicationTests {
     #expect(session.marks.map(\.fillColor) == [blue, nil])
   }
 
+  @Test(arguments: [AnnotationTool.rectangle, .circle, .arrow])
+  func escapeImmediatelyAfterDraggingCommitsDrawnMarkAndIgnoresDelayedMouseUp(_ tool: AnnotationTool) throws {
+    let session = AnnotationSession(image: try image(width: 240, height: 180))
+    session.tool = tool
+    session.applyInitialZoom(1)
+    let canvas = AnnotationCanvas(session: session, renderer: AnnotationRenderer())
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 240, height: 180),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false; window.contentView = canvas
+    defer { window.close() }
+
+    let start = canvas.viewPoint(CGPoint(x: 30, y: 30))
+    let end = canvas.viewPoint(CGPoint(x: 140, y: 110))
+    canvas.mouseDown(with: try mouse(.leftMouseDown, start, canvas: canvas, window: window))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, canvas: canvas, window: window))
+    // Simulate Escape arriving before mouseUp (e.g. macOS Three-Finger Drag release delay or fast Esc).
+    let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+      isARepeat: false, keyCode: 53))
+    canvas.keyDown(with: escape)
+
+    #expect(session.marks.count == 1)
+    #expect(session.marks.first?.tool == tool)
+    #expect(session.selectedID == nil)
+    #expect(session.tool == .select)
+
+    // Delayed mouseUp arriving afterwards must not duplicate the committed mark.
+    canvas.mouseUp(with: try mouse(.leftMouseUp, end, canvas: canvas, window: window))
+    #expect(session.marks.count == 1)
+  }
+
+  @Test func escapeWithoutRealDragOrOnNonDrawnToolStillCancelsWithoutCommitting() throws {
+    let session = AnnotationSession(image: try image(width: 240, height: 180))
+    session.applyInitialZoom(1)
+    let canvas = AnnotationCanvas(session: session, renderer: AnnotationRenderer())
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 240, height: 180),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false; window.contentView = canvas
+    defer { window.close() }
+
+    let start = canvas.viewPoint(CGPoint(x: 40, y: 40))
+    let tiny = canvas.viewPoint(CGPoint(x: 42, y: 42))
+    let end = canvas.viewPoint(CGPoint(x: 140, y: 120))
+    let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+      isARepeat: false, keyCode: 53))
+
+    // Tiny rectangle drag (< 5px) must not commit on Escape.
+    session.tool = .rectangle
+    canvas.mouseDown(with: try mouse(.leftMouseDown, start, canvas: canvas, window: window))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, tiny, canvas: canvas, window: window))
+    canvas.keyDown(with: escape)
+    canvas.mouseUp(with: try mouse(.leftMouseUp, tiny, canvas: canvas, window: window))
+    #expect(session.marks.isEmpty && session.tool == .select)
+
+    // Non-drawn effect/crop tools must still cancel on Escape without applying.
+    for tool in [AnnotationTool.crop, .blur] {
+      session.tool = tool
+      canvas.mouseDown(with: try mouse(.leftMouseDown, start, canvas: canvas, window: window))
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, canvas: canvas, window: window))
+      canvas.keyDown(with: escape)
+      canvas.mouseUp(with: try mouse(.leftMouseUp, end, canvas: canvas, window: window))
+      #expect(session.marks.isEmpty && session.document.crop == nil && session.tool == .select)
+    }
+  }
+
   @Test func arrowStyleFollowsDrawingSelectionAndCurvedNodeInsertion() throws {
     let oldArrowStyle = Preferences[.annotationArrowStyle]
     defer { Preferences[.annotationArrowStyle] = oldArrowStyle }

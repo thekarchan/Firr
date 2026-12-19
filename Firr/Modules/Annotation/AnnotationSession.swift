@@ -2403,6 +2403,42 @@ import Observation
     }
     return merged
   }
+  nonisolated struct DraftSnapshot: @unchecked Sendable {
+    let primaryID: UUID
+    let resources: [UUID: Data]
+    let missingImages: [(UUID, CGImage)]
+    let timeline: [AnnotationDocument]
+    let index: Int
+  }
+
+  func prepareDraftSnapshot() -> DraftSnapshot {
+    endImageEffectAdjustment()
+    var missing: [(UUID, CGImage)] = []
+    var seen = Set<UUID>()
+    func enqueue(_ id: UUID) {
+      guard resources[id] == nil, seen.insert(id).inserted, let img = sourceImages[id] else { return }
+      missing.append((id, img))
+    }
+    enqueue(initialPrimaryID)
+    enqueue(primaryID)
+    for doc in timeline {
+      if let pid = doc.primaryLayerID { enqueue(pid) }
+    }
+    return DraftSnapshot(
+      primaryID: initialPrimaryID,
+      resources: resources,
+      missingImages: missing,
+      timeline: timeline,
+      index: timelineIndex
+    )
+  }
+
+  func cacheEncodedResources(_ encoded: [UUID: Data]) {
+    for (id, data) in encoded where resources[id] == nil && sourceImages[id] != nil {
+      resources[id] = data
+    }
+  }
+
   func archive() throws -> CanvasArchive {
     endImageEffectAdjustment()
     if resources[initialPrimaryID] == nil, let original = sourceImages[initialPrimaryID] {
