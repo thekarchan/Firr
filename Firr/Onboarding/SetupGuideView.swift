@@ -29,6 +29,7 @@ struct SetupGuideView: View {
     }
     .padding(28)
     .frame(width: 650, height: 580)
+    .background(FirrPanelBackground())
     .firrTheme()
     .onAppear {
       refreshPermissions()

@@ -66,19 +66,11 @@ private struct OCRProgressView: View {
   }
 }
 
-/// A native material view avoids SwiftUI's material-shape rim.
-struct OCRPopupMaterial: NSViewRepresentable {
-  func makeNSView(context: Context) -> NSVisualEffectView {
-    let view = NSVisualEffectView()
-    view.material = .hudWindow
-    view.blendingMode = .behindWindow
-    view.state = .active
-    view.wantsLayer = true
-    view.layer?.cornerRadius = 14
-    view.layer?.masksToBounds = true
-    return view
+/// Shared surface for OCR HUD/result popups, following the global panel background style.
+struct OCRPopupMaterial: View {
+  var body: some View {
+    FirrPanelBackground(cornerRadius: 14)
   }
-  func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 @MainActor final class OCRFirstRecognitionNotice {

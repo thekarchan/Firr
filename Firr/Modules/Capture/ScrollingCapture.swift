@@ -66,13 +66,17 @@ import Observation
   private var previous: CGImage?
   private var combined: CGImage?
   private var task: Task<Void, Never>?
+  private var surfaceStyleObservation: Preferences.Observation?
   init(plan: CapturePlan, excluding: Set<UInt32>, completion: @escaping (Result<CGImage, Error>?) -> Void) {
     self.plan = plan; self.excluded = excluding; self.completion = completion
     let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 470, height: 140), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
     panel.title = NSLocalizedString("Scrolling capture", comment: ""); panel.isReleasedWhenClosed = false
-    panel.isFloatingPanel = true; panel.hidesOnDeactivate = false; panel.level = .floating; panel.center()
+    panel.isFloatingPanel = true; panel.hidesOnDeactivate = false; panel.level = .floating; panel.applyFirrPanelSurfaceStyle(); panel.center()
     super.init(window: panel)
     panel.delegate = self
+    surfaceStyleObservation = Preferences.observe(.translucentPanelBackground) { [weak self] change in
+      self?.window?.applyFirrPanelSurfaceStyle(translucent: change.newValue)
+    }
     panel.contentViewController = NSHostingController(rootView: ScrollingCaptureView(state: state,
       add: { [weak self] in self?.addFrame() }, done: { [weak self] in self?.finish() }, cancel: { [weak self] in self?.cancel() }))
     addFrame()
@@ -105,6 +109,7 @@ import Observation
   private func resolve(_ result: Result<CGImage, Error>?) {
     guard let callback = completion else { return }
     completion = nil; task?.cancel(); task = nil
+    surfaceStyleObservation?.invalidate(); surfaceStyleObservation = nil
     window?.orderOut(nil); window?.delegate = nil; window?.contentViewController = nil; window?.close()
     combined = nil; previous = nil; callback(result)
   }
@@ -127,6 +132,7 @@ private struct ScrollingCaptureView: View {
         Button("Done", action: done).disabled(state.busy || state.frames == 0)
       }
     }.padding(16)
+      .background(FirrPanelBackground())
       .firrTheme()
   }
 }

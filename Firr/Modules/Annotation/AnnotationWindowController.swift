@@ -409,6 +409,7 @@ import UniformTypeIdentifiers
   var makePhotosService: () -> NSSharingService? = { NSSharingService(named: .addToIPhoto) }
   var photosExportManager: PhotosExportManager = .shared
   private var windowLevelObservation: Preferences.Observation?
+  private var surfaceStyleObservation: Preferences.Observation?
   private var activationObservers = Set<AnyCancellable>()
   static let savedWindowFrameKey = Preferences.Key<String>("firr.annotationWindowFrame", default: "",
     store: Preferences.Keys.ocrModuleEnabled.store)
@@ -515,8 +516,12 @@ import UniformTypeIdentifiers
     // Installing the hosting controller may apply its initial preferred size.
     window.setFrame(frame, display: false)
     window.hidesOnDeactivate = false
+    window.applyFirrPanelSurfaceStyle()
     updateWindowLevel()
     windowLevelObservation = Preferences.observe(.annotationAlwaysOnTop) { [weak self] _ in self?.updateWindowLevel() }
+    surfaceStyleObservation = Preferences.observe(.translucentPanelBackground) { [weak self] change in
+      self?.window?.applyFirrPanelSurfaceStyle(translucent: change.newValue)
+    }
     for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
       NotificationCenter.default.publisher(for: name, object: NSApp)
         .receive(on: RunLoop.main)
@@ -867,6 +872,7 @@ import UniformTypeIdentifiers
     closing = true; discardDraft()
     savePreparationTask?.cancel(); savePreparationTask = nil
     windowLevelObservation?.invalidate(); windowLevelObservation = nil
+    surfaceStyleObservation?.invalidate(); surfaceStyleObservation = nil
     activationObservers.removeAll()
     if let window { Preferences[Self.savedWindowFrameKey] = NSStringFromRect(window.frame) }
     session.cancelTextDetection()

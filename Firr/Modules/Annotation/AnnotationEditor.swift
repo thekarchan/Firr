@@ -447,37 +447,41 @@ struct AnnotationEditorView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      if session.selectionRegion != nil && session.privacyReview == nil {
-        selectionToolbar
-          .transition(.opacity)
-          .zIndex(1)
-      } else {
-        mainToolbar
-          .transition(.opacity)
-          .zIndex(1)
-      }
+    ZStack {
+      FirrPanelBackground()
 
-      Color.primary.opacity(0.08).frame(height: 1)
-        .zIndex(1)
-
-      AnnotationCanvasView(session: session, renderer: renderer)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .zIndex(0)
-
-      if session.isSensitivePreview {
-        sensitiveReviewControls
-      } else if session.sensitiveState == .completed && canUndoSensitiveBatch {
-        HStack {
-          Text(NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: "")).font(.caption)
-          Spacer()
-          Button("Undo") { session.undoManager.undo() }
-            .disabled(session.undoManager.undoActionName != NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: ""))
-          Button("Redo") { session.undoManager.redo() }
-            .disabled(session.undoManager.redoActionName != NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: ""))
+      VStack(spacing: 0) {
+        if session.selectionRegion != nil && session.privacyReview == nil {
+          selectionToolbar
+            .transition(.opacity)
+            .zIndex(1)
+        } else {
+          mainToolbar
+            .transition(.opacity)
+            .zIndex(1)
         }
-        .padding(8).background(.bar)
+
+        Color.primary.opacity(0.08).frame(height: 1)
+          .zIndex(1)
+
+        AnnotationCanvasView(session: session, renderer: renderer)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .clipped()
+          .zIndex(0)
+
+        if session.isSensitivePreview {
+          sensitiveReviewControls
+        } else if session.sensitiveState == .completed && canUndoSensitiveBatch {
+          HStack {
+            Text(NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: "")).font(.caption)
+            Spacer()
+            Button("Undo") { session.undoManager.undo() }
+              .disabled(session.undoManager.undoActionName != NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: ""))
+            Button("Redo") { session.undoManager.redo() }
+              .disabled(session.undoManager.redoActionName != NSLocalizedString(PrivacyRedactionKind.sensitiveText.title, comment: ""))
+          }
+          .padding(8).background(.bar)
+        }
       }
     }
     .firrTheme()

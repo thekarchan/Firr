@@ -69,6 +69,7 @@ struct AppearanceSettingsPane: View {
            Preferences.Keys.previewDelay.defaultValue)
   }
   @Preference(.appAppearance) private var appAppearance
+  @Preference(.translucentPanelBackground) private var translucentPanelBackground
   @Preference(.appLanguage) private var appLanguage
   @Preference(.popupPosition) private var popupAt
   @Preference(.popupScreen) private var popupScreen
@@ -120,6 +121,17 @@ struct AppearanceSettingsPane: View {
           .fixedSize()
           .help(NSLocalizedString("AppearanceTooltip", tableName: "AppearanceSettings", comment: ""))
           .accessibilityLabel(Text("Appearance", tableName: "AppearanceSettings"))
+        }
+
+        SettingsUI.Row {
+          Text("TranslucentPanelBackground", tableName: "AppearanceSettings")
+            .help(NSLocalizedString("TranslucentPanelBackgroundTooltip", tableName: "AppearanceSettings", comment: ""))
+        } control: {
+          Toggle("", isOn: $translucentPanelBackground)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .help(NSLocalizedString("TranslucentPanelBackgroundTooltip", tableName: "AppearanceSettings", comment: ""))
+            .accessibilityLabel(Text("TranslucentPanelBackground", tableName: "AppearanceSettings"))
         }
       }
 

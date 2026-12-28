@@ -33,8 +33,7 @@ struct StartupHomeView: View {
     .frame(width: 460, height: 410)
     .firrTheme()
     .background {
-      VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-        .ignoresSafeArea()
+      FirrPanelBackground()
     }
     .onAppear {
       if !AppEnvironment.current.isTesting {

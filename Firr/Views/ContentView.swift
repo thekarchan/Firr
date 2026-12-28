@@ -11,11 +11,7 @@ struct ContentView: View {
 
   var body: some View {
     ZStack {
-      if #available(macOS 26.0, *) {
-        GlassEffectView()
-      } else {
-        VisualEffectView()
-      }
+      FirrPanelBackground()
 
       KeyHandlingView(searchFocused: $searchFocused) {
         VStack(spacing: 0) {

@@ -25,6 +25,7 @@ import SwiftUI
   }
 
   private var onFinish: ((Bool) -> Void)?
+  private var surfaceStyleObservation: Preferences.Observation?
 
   private init(initialLaunchAtLogin: Bool? = nil, onFinish: ((Bool) -> Void)? = nil) {
     self.onFinish = onFinish
@@ -39,10 +40,14 @@ import SwiftUI
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = true
     window.isReleasedWhenClosed = false
+    window.applyFirrPanelSurfaceStyle(transparentTitlebar: false)
     window.center()
 
     super.init(window: window)
     window.delegate = self
+    surfaceStyleObservation = Preferences.observe(.translucentPanelBackground) { [weak self] change in
+      self?.window?.applyFirrPanelSurfaceStyle(translucent: change.newValue, transparentTitlebar: false)
+    }
 
     let initialStatus = initialLaunchAtLogin ?? (SMAppService.mainApp.status == .enabled)
     window.contentViewController = NSHostingController(
@@ -77,6 +82,7 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     Preferences[.setupGuideSeen] = true
+    surfaceStyleObservation?.invalidate(); surfaceStyleObservation = nil
     window?.contentViewController = nil
     window?.delegate = nil
     Self.current = nil

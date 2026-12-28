@@ -48,3 +48,5 @@
 "AppearanceLight" = "Light";
 "AppearanceDark" = "Dark";
 "AppearanceTooltip" = "Choose light or dark appearance, or follow the system setting.\nDefault: System.";
+"TranslucentPanelBackground" = "Translucent glass background";
+"TranslucentPanelBackgroundTooltip" = "Apply the translucent glass background style to all Firr panels, including the annotation canvas and settings.\nDefault: On.";

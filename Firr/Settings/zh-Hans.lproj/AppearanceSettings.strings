@@ -48,3 +48,5 @@
 "AppearanceLight" = "浅色";
 "AppearanceDark" = "深色";
 "AppearanceTooltip" = "选择浅色或深色外观，或跟随系统设置。\n默认：跟随系统。";
+"TranslucentPanelBackground" = "半透明毛玻璃背景";
+"TranslucentPanelBackgroundTooltip" = "为全部 Firr 面板（包含标注画板、剪贴板弹窗与设置面板）启用半透明毛玻璃背景风格。\n默认：开启。";

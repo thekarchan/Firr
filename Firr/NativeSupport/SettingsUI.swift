@@ -255,12 +255,14 @@ extension Label where Title == Text, Icon == Image {
 @MainActor final class NativeSettingsWindowController: NSWindowController, NSWindowDelegate {
   var onClose: (() -> Void)?
   private(set) var closingFrame: CGRect?
+  private var surfaceStyleObservation: Preferences.Observation?
   init(panes: [SettingsUI.Pane], reusing window: NSWindow? = nil) {
     let window = window ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 610),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
     window.title = NSLocalizedString("preferences", comment: "")
     window.isReleasedWhenClosed = false
     window.contentMinSize = NSSize(width: 720, height: 460)
+    window.applyFirrPanelSurfaceStyle()
     let tabs = NSTabViewController()
     tabs.tabStyle = .toolbar
     tabs.transitionOptions = []
@@ -277,6 +279,9 @@ extension Label where Title == Text, Icon == Image {
     window.center()
     super.init(window: window)
     window.delegate = self
+    surfaceStyleObservation = Preferences.observe(.translucentPanelBackground) { [weak self] change in
+      self?.window?.applyFirrPanelSurfaceStyle(translucent: change.newValue)
+    }
   }
   required init?(coder: NSCoder) { nil }
   func restoreFrame(_ frame: CGRect) {
@@ -302,6 +307,7 @@ extension Label where Title == Text, Icon == Image {
   func show() { showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
   func windowWillClose(_ notification: Notification) {
     closingFrame = window?.frame
+    surfaceStyleObservation?.invalidate(); surfaceStyleObservation = nil
     // AppKit can retain a closed window; release its SwiftUI graphs immediately.
     if let tabs = window?.contentViewController as? NSTabViewController {
       for item in tabs.tabViewItems {
@@ -353,5 +359,6 @@ extension Label where Title == Text, Icon == Image {
   var body: some View {
     ScrollView { pane.content().frame(maxWidth: .infinity, alignment: .top) }
       .padding(12)
+      .background(FirrPanelBackground())
   }
 }

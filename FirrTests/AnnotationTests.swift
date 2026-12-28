@@ -4089,6 +4089,37 @@ extension NativeApplicationTests {
     #expect(session.defaultStrokeWidth(for: .arrow) < fullStroke)
     #expect(session.scaleMetrics.defaultFontSize() < fullFont)
   }
+
+  @Test func translucentPanelBackgroundDefaultsOnAndUpdatesWindowSurfaceLive() async throws {
+    let previous = Preferences[.translucentPanelBackground]
+    defer { Preferences[.translucentPanelBackground] = previous }
+    Preferences.reset(.translucentPanelBackground)
+    #expect(Preferences[.translucentPanelBackground] == true)
+    #expect(SettingsPreferenceCatalog.entries().contains(where: { $0.name == Preferences.Keys.translucentPanelBackground.name }))
+
+    let controller = AnnotationWindowController(image: try fixture(), onClose: {})
+    defer { controller.window?.close() }
+    let window = try #require(controller.window)
+    #expect(!window.isOpaque)
+    #expect(window.backgroundColor == .clear)
+    #expect(window.titlebarAppearsTransparent)
+
+    Preferences[.translucentPanelBackground] = false
+    for _ in 0..<20 where !window.isOpaque {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(window.isOpaque)
+    #expect(window.backgroundColor == .windowBackgroundColor)
+    #expect(!window.titlebarAppearsTransparent)
+
+    Preferences[.translucentPanelBackground] = true
+    for _ in 0..<20 where window.isOpaque {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(!window.isOpaque)
+    #expect(window.backgroundColor == .clear)
+    #expect(window.titlebarAppearsTransparent)
+  }
 }
 
 }

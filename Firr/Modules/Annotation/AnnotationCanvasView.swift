@@ -324,10 +324,15 @@ struct AnnotationCanvasView: NSViewRepresentable {
     session.updateViewport(size: bounds.size, backingScale: window?.backingScaleFactor ?? 1)
   }
 
+  private var surfaceStyleObservation: Preferences.Observation?
+
   init(session: AnnotationSession, renderer: AnnotationRenderer) {
     self.session = session; self.renderer = renderer
     super.init(frame: .zero)
     clipsToBounds = true
+    surfaceStyleObservation = Preferences.observe(.translucentPanelBackground) { [weak self] _ in
+      self?.needsDisplay = true
+    }
     session.commitPendingText = { [weak self] in self?.commitText() }
     session.insertNewlineInPendingText = { [weak self] in self?.insertTextNewline() ?? false }
     session.cancelCurrentOperation = { [weak self] in self?.cancelActiveOperation() ?? false }
@@ -1516,13 +1521,34 @@ struct AnnotationCanvasView: NSViewRepresentable {
     context.clip(to: visibleCanvas)
     if !visibleCanvas.isEmpty {
       let checkerSize: CGFloat = 12 * 0.7
-      context.saveGState()
-      context.clip(to: visibleCanvas)
-      NSColor.textBackgroundColor.setFill()
-      context.fill(visibleCanvas)
-      NSColor.labelColor.withAlphaComponent(0.12).setFill()
-      context.fill(checkerboardRects(for: visibleCanvas, checkerSize: checkerSize))
-      context.restoreGState()
+      if Preferences[.translucentPanelBackground] {
+        // Keep the area around the image transparent so the panel's glass background shines through;
+        // only draw the transparency checkerboard behind the image bounds itself.
+        let imageBackground = imageRect.intersection(visibleCanvas)
+        if !imageBackground.isEmpty {
+          context.saveGState()
+          let cornerRadius = session.document.resolvedImageCornerRadius(for: session.document.geometry(for: session.bounds.size).contentRect.size) * scale
+          if cornerRadius > 0 && session.document.padding == 0 && !session.document.shadow {
+            context.addPath(CGPath(roundedRect: imageRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+            context.clip()
+          } else {
+            context.clip(to: imageBackground)
+          }
+          NSColor.textBackgroundColor.withAlphaComponent(0.35).setFill()
+          context.fill(imageBackground)
+          NSColor.labelColor.withAlphaComponent(0.10).setFill()
+          context.fill(checkerboardRects(for: imageBackground, checkerSize: checkerSize))
+          context.restoreGState()
+        }
+      } else {
+        context.saveGState()
+        context.clip(to: visibleCanvas)
+        NSColor.textBackgroundColor.setFill()
+        context.fill(visibleCanvas)
+        NSColor.labelColor.withAlphaComponent(0.12).setFill()
+        context.fill(checkerboardRects(for: visibleCanvas, checkerSize: checkerSize))
+        context.restoreGState()
+      }
     }
     context.saveGState()
     context.translateBy(x: imageRect.minX, y: imageRect.minY)
