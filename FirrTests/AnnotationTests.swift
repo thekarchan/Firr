@@ -583,10 +583,10 @@ extension NativeApplicationTests {
   @Test func rulerUsesTwoPixelDefaultAndKeepsCompactFontIndependentOfStroke() throws {
     let session = AnnotationSession(image: try fixture(width: 1000, height: 1000))
     session.tool = .ruler
-    #expect(session.strokeWidth == 2)
+    #expect(session.strokeWidth == AnnotationScaleMetrics.baseRulerWidth)
     session.setStrokeWidth(7)
     session.tool = .arrow
-    #expect(session.strokeWidth == 3)
+    #expect(session.strokeWidth == AnnotationScaleMetrics.baseStrokeWidth)
     session.tool = .ruler
     #expect(session.strokeWidth == 7)
     for width in [CGFloat(2), 6, 16] {
@@ -2637,75 +2637,82 @@ extension NativeApplicationTests {
     #expect(session.marks[0].width == 8)
   }
 
-  @Test func photosExportUnavailableAndFailurePreserveEditsAndAllowRetry() throws {
+  @Test func photosExportUnavailablePreservesEditsWithoutClosingOrCopying() throws {
     let session = AnnotationSession(image: try fixture())
     session.add(AnnotationMark(tool: .arrow, points: [CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 80)]))
-    let controller = AnnotationWindowController(session: session, onClose: {})
+    var closed = false
+    let controller = AnnotationWindowController(session: session, onClose: { closed = true })
     defer { controller.window?.close() }
     let clipboardCount = Clipboard.defaultPasteboard.changeCount
     controller.makePhotosService = { nil }
     controller.saveToPhotos()
-    #expect(!session.isSavingToPhotos && session.hasUnsavedChanges)
-    #expect(session.message == NSLocalizedString("Photos is unavailable. Save the image to a file instead.", comment: ""))
-    let service = NSSharingService(title: "Test Photos", image: NSImage(), alternateImage: nil) {}
-    controller.makePhotosService = { service }
-    controller.saveToPhotos()
-    controller.saveToPhotos()
-    #expect(session.isSavingToPhotos)
-    controller.sharingService(service, didFailToShareItems: [], error: CocoaError(.userCancelled))
-    #expect(!session.isSavingToPhotos && session.hasUnsavedChanges)
+    #expect(!closed && !session.isSavingToPhotos && session.hasUnsavedChanges)
     #expect(Clipboard.defaultPasteboard.changeCount == clipboardCount)
-    controller.saveToPhotos()
-    #expect(session.isSavingToPhotos)
+    #expect(session.message == NSLocalizedString("Photos is unavailable. Save the image to a file instead.", comment: ""))
     #expect(NSImage(systemSymbolName: "photo.badge.arrow.down", accessibilityDescription: nil) != nil)
   }
 
-  @Test func photosMissingConfirmationReleasesBusyStateWithoutClaimingSuccess() throws {
+  @Test func photosExportCopiesToClipboardClosesCanvasAndCleansUpDetachedExport() throws {
     let session = AnnotationSession(image: try fixture())
     session.add(AnnotationMark(tool: .arrow, points: [CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 80)]))
-    let controller = AnnotationWindowController(session: session, onClose: {})
-    defer { controller.window?.close() }
-    let service = NSSharingService(title: "Test Photos", image: NSImage(), alternateImage: nil) {}
-    controller.makePhotosService = { service }
-    controller.saveToPhotos()
-    controller.photosConfirmationTimedOut(service)
-    #expect(!session.isSavingToPhotos && session.hasUnsavedChanges)
-    #expect(session.message == NSLocalizedString("Photos has not confirmed saving. Check Photos before trying again.", comment: ""))
-    controller.sharingService(service, didShareItems: [])
-    #expect(session.hasUnsavedChanges)
-  }
-
-  @Test func photosExportCompletionDoesNotMarkLaterEditsAsExported() throws {
-    let session = AnnotationSession(image: try fixture())
-    let controller = AnnotationWindowController(session: session, onClose: {})
-    defer { controller.window?.close() }
-    let service = NSSharingService(title: "Test Photos", image: NSImage(), alternateImage: nil) {}
+    var closed = false
+    let controller = AnnotationWindowController(session: session, onClose: { closed = true })
+    let manager = PhotosExportManager()
+    controller.photosExportManager = manager
+    var performed = false
+    let service = NSSharingService(title: "Test Photos", image: NSImage(), alternateImage: nil) {
+      performed = true
+    }
     controller.makePhotosService = { service }
     let clipboardCount = Clipboard.defaultPasteboard.changeCount
     controller.saveToPhotos()
-    session.add(AnnotationMark(tool: .arrow, points: [CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 80)]))
-    controller.sharingService(service, didShareItems: [])
-    #expect(!session.isSavingToPhotos && session.hasUnsavedChanges)
-    #expect(session.message == NSLocalizedString("Saved to Photos.", comment: ""))
-    #expect(Clipboard.defaultPasteboard.changeCount == clipboardCount)
-    controller.saveToPhotos()
-    controller.sharingService(service, didShareItems: [])
+    #expect(closed)
+    #expect(performed)
     #expect(!session.hasUnsavedChanges)
+    #expect(Clipboard.defaultPasteboard.changeCount > clipboardCount)
+    #expect(manager.activeCount == 1)
+    manager.sharingService(service, didShareItems: [])
+    #expect(manager.activeCount == 0)
   }
 
-  @Test func failedSaveKeepsEditsAndCanRetryWithoutTouchingClipboard() throws {
+  @Test func photosExportManagerCleansUpOnFailureAndTimeout() async throws {
+    let manager = PhotosExportManager()
+    let file1 = FileManager.default.temporaryDirectory.appendingPathComponent("Firr-Photos-Test-\(UUID().uuidString).png")
+    try Data([1, 2, 3]).write(to: file1)
+    let service1 = NSSharingService(title: "Test Photos 1", image: NSImage(), alternateImage: nil) {}
+    manager.export(file: file1, using: service1)
+    #expect(manager.activeCount == 1)
+    manager.sharingService(service1, didFailToShareItems: [], error: CocoaError(.userCancelled))
+    #expect(manager.activeCount == 0)
+    #expect(!FileManager.default.fileExists(atPath: file1.path))
+
+    let file2 = FileManager.default.temporaryDirectory.appendingPathComponent("Firr-Photos-Test-\(UUID().uuidString).png")
+    try Data([1, 2, 3]).write(to: file2)
+    let service2 = NSSharingService(title: "Test Photos 2", image: NSImage(), alternateImage: nil) {}
+    manager.export(file: file2, using: service2, timeout: .milliseconds(30))
+    #expect(manager.activeCount == 1)
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(manager.activeCount == 0)
+    #expect(!FileManager.default.fileExists(atPath: file2.path))
+  }
+
+  @Test func failedSaveKeepsEditsAndRetryCopiesAndClosesCanvas() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "Firr.SaveRetry.\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let controller = AnnotationWindowController(image: try fixture(), onClose: {})
+    var closed = false
+    let controller = AnnotationWindowController(image: try fixture(), onClose: { closed = true })
     let board = Clipboard.defaultPasteboard
     let initialChangeCount = board.changeCount
     controller.session.add(AnnotationMark(tool: .step, points: [CGPoint(x: 90, y: 80)]))
     controller.session.setCrop(CGRect(x: 20, y: 20, width: 180, height: 120))
     controller.session.setFrame(padding: 16)
     let document = controller.session.document
-    #expect(throws: (any Error).self) { try controller.writePNG(to: root) }
+    #expect(!controller.completeSaveToFolder(to: root))
+    #expect(!closed)
     #expect(controller.session.document == document && controller.session.hasUnsavedChanges)
+    #expect(board.changeCount == initialChangeCount)
+
     let output = root.appending(path: "retry.png")
     let item = try controller.writePNG(to: output)
     defer { History.shared.delete(History.shared.items.first(where: { $0.item.persistentModelID == item.persistentModelID })) }
@@ -2714,9 +2721,15 @@ extension NativeApplicationTests {
     let decoded = try AnnotationEditorCoordinator.decode(Data(contentsOf: output))
     #expect(decoded.width == 212 && decoded.height == 152)
     #expect(item.imageAsset != nil)
-    #expect(item.numberOfCopies == 0)
-    #expect(board.changeCount == initialChangeCount)
-    controller.window?.close()
+    #expect(item.numberOfCopies == 1)
+    #expect(board.changeCount > initialChangeCount)
+
+    let output2 = root.appending(path: "retry-close.png")
+    let countBeforeCloseSave = board.changeCount
+    #expect(controller.completeSaveToFolder(to: output2))
+    #expect(closed)
+    #expect(FileManager.default.fileExists(atPath: output2.path))
+    #expect(board.changeCount > countBeforeCloseSave)
   }
 
   @Test func sharedHistoryCopyShortcutTargetsOnlyTheForegroundEditor() throws {
@@ -3182,8 +3195,8 @@ extension NativeApplicationTests {
     #expect(reopened.strokeWidth(for: .spotlight) == 7)
     #expect(reopened.strokeWidth(for: .step) == 12)
     // Unconfigured tools retain baseline defaults.
-    #expect(reopened.color(for: .freeDraw) == .red && reopened.strokeWidth(for: .freeDraw) == 3)
-    #expect(reopened.strokeWidth(for: .ruler) == 2)
+    #expect(reopened.color(for: .freeDraw) == .red && reopened.strokeWidth(for: .freeDraw) == AnnotationScaleMetrics.baseStrokeWidth)
+    #expect(reopened.strokeWidth(for: .ruler) == AnnotationScaleMetrics.baseRulerWidth)
 
     // Selecting an older mark with different styles updates UI locally without overwriting persisted defaults.
     let oldArrow = AnnotationMark(
@@ -3249,7 +3262,7 @@ extension NativeApplicationTests {
     #expect(session.preferredShapeFill(for: .arrow) == nil)
     #expect(session.strokeWidth(for: .arrow) == 40)
     #expect(session.strokeWidth(for: .line) == 1)
-    #expect(session.strokeWidth(for: .blur) == 3)
+    #expect(session.strokeWidth(for: .blur) == AnnotationScaleMetrics.baseStrokeWidth)
     #expect(session.fontSize == 144)
     #expect(session.shapeTool == .rectangle)
   }
@@ -3999,23 +4012,23 @@ extension NativeApplicationTests {
     let scrolling = AnnotationSession(image: try fixture(width: 1200, height: 8000))
     let banner = AnnotationSession(image: try fixture(width: 2400, height: 200))
 
-    // Stroke widths grow with image dimensions and shrink on small images.
+    // Stroke widths grow with image dimensions and keep a crisp minimum on small images.
     #expect(small.strokeWidth(for: .arrow) < standard.strokeWidth(for: .arrow))
     #expect(standard.strokeWidth(for: .arrow) < uhd.strokeWidth(for: .arrow))
-    #expect(small.strokeWidth(for: .rectangle) == 1)
-    #expect(standard.strokeWidth(for: .rectangle) == 3)
-    #expect(uhd.strokeWidth(for: .rectangle) >= 8)
+    #expect(small.strokeWidth(for: .rectangle) == 3)
+    #expect(standard.strokeWidth(for: .rectangle) == 5)
+    #expect(uhd.strokeWidth(for: .rectangle) >= 14)
 
     // Font sizes and text bubble geometry scale with image dimensions.
     #expect(small.fontSize < standard.fontSize)
     #expect(standard.fontSize < uhd.fontSize)
-    #expect(small.fontSize <= 14)
-    #expect(standard.fontSize >= 28 && standard.fontSize <= 32)
-    #expect(uhd.fontSize >= 80)
+    #expect(small.fontSize >= 18 && small.fontSize <= 22)
+    #expect(standard.fontSize >= 34 && standard.fontSize <= 37)
+    #expect(uhd.fontSize >= 100)
 
     let smallBubble = small.makeTextBubble(text: "Note", at: CGPoint(x: 40, y: 40))
     let uhdBubble = uhd.makeTextBubble(text: "Note", at: CGPoint(x: 400, y: 400))
-    #expect(smallBubble.textBubbleRect.height < uhdBubble.textBubbleRect.height * 0.25)
+    #expect(smallBubble.textBubbleRect.height < uhdBubble.textBubbleRect.height * 0.35)
     #expect((smallBubble.textWrapWidth ?? 0) < (uhdBubble.textWrapWidth ?? 0))
 
     // Step markers scale cleanly without being stuck at a large floor on small images.
@@ -4024,8 +4037,8 @@ extension NativeApplicationTests {
     let uhdStep = uhd.makeStep(at: CGPoint(x: 1000, y: 800))
     #expect(smallStep.stepRadius < standardStep.stepRadius)
     #expect(standardStep.stepRadius < uhdStep.stepRadius)
-    #expect(smallStep.stepBodyRect.height < 20)
-    #expect(uhdStep.stepBodyRect.height >= 72)
+    #expect(smallStep.stepBodyRect.height < 24)
+    #expect(uhdStep.stepBodyRect.height >= 90)
 
     // Ruler font size scales with image dimensions.
     #expect(small.scaleMetrics.defaultMeasurementFontSize < standard.scaleMetrics.defaultMeasurementFontSize)
@@ -4062,9 +4075,9 @@ extension NativeApplicationTests {
     #expect(large.fontSize == 120)
 
     let small = AnnotationSession(image: try fixture(width: 400, height: 400), styleDefaults: defaults)
-    #expect(small.strokeWidth(for: .arrow) == 2)
+    #expect(small.strokeWidth(for: .arrow) == 3)
     #expect(small.strokeWidth(for: .rectangle) == 0)
-    #expect(small.fontSize == 16)
+    #expect(small.fontSize == 22)
   }
 
   @Test func adaptiveSizingRespondsToImageCrop() throws {

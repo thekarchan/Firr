@@ -108,10 +108,10 @@ nonisolated struct CapturePixelSize: Equatable, Sendable {
     let format = DateFormatter(); format.locale = Locale(identifier: "en_US_POSIX"); format.dateFormat = "yyyyMMdd-HHmmss"
     return "Firr-" + format.string(from: date) + "-" + random + ".png"
   }
-  @discardableResult static func save(_ image: CGImage, to folder: URL) throws -> URL {
+  @discardableResult static func save(_ image: CGImage, pngData: Data? = nil, to folder: URL) throws -> URL {
     let access = folder.startAccessingSecurityScopedResource(); defer { if access { folder.stopAccessingSecurityScopedResource() } }
     let url = folder.appending(path: filename())
-    try AnnotationRenderer.pngData(for: image).write(to: url, options: .withoutOverwriting)
+    try (pngData ?? AnnotationRenderer.pngData(for: image)).write(to: url, options: .withoutOverwriting)
     return url
   }
 }

@@ -56,25 +56,24 @@ nonisolated struct ImageAsset: Codable, Equatable, Sendable {
 
   func save(image: CGImage) throws -> ImageAsset {
     try autoreleasepool {
-      try prepareDirectories()
-      let temporary = root.appending(path: "staging/\(UUID().uuidString).png")
-      defer { try? files.removeItem(at: temporary) }
-      guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-        throw Failure.cannotEncode
-      }
-      CGImageDestinationAddImage(destination, image, nil)
-      guard CGImageDestinationFinalize(destination) else { throw Failure.cannotEncode }
+      let data: Data
+      do { data = try AnnotationRenderer.pngData(for: image) }
+      catch { throw Failure.cannotEncode }
+      return try save(pngData: data, image: image)
+    }
+  }
+
+  func save(pngData: Data, image: CGImage) throws -> ImageAsset {
+    try autoreleasepool {
       let type = UTType.png.identifier
-      let fingerprint = try fileFingerprint(temporary, type: type)
+      let fingerprint = Self.fingerprint(data: pngData, type: type)
       let asset = descriptor(fingerprint: fingerprint, type: type, width: image.width, height: image.height)
+      try prepareDirectories()
       let original = try url(for: asset.originalPath), thumbnail = try url(for: asset.thumbnailPath)
       let existed = files.fileExists(atPath: original.path)
       do {
-        if !existed { try files.moveItem(at: temporary, to: original) }
-        guard let source = CGImageSourceCreateWithURL(original as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-          throw Failure.invalidImage
-        }
-        if !files.fileExists(atPath: thumbnail.path) { try writeThumbnail(source: source, to: thumbnail) }
+        if !existed { try pngData.write(to: original, options: .atomic) }
+        if !files.fileExists(atPath: thumbnail.path) { try writeThumbnail(image: image, to: thumbnail) }
         return asset
       } catch {
         if !existed { try? files.removeItem(at: original) }
@@ -200,11 +199,35 @@ nonisolated struct ImageAsset: Codable, Equatable, Sendable {
           let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { throw Failure.invalidImage }
     return (width, height)
   }
+  private func writeThumbnail(image: CGImage, to url: URL) throws {
+    let maxSide = max(image.width, image.height)
+    let thumbnail: CGImage
+    if maxSide <= Self.thumbnailPixelLimit {
+      thumbnail = image
+    } else {
+      let scale = Double(Self.thumbnailPixelLimit) / Double(maxSide)
+      let width = max(1, Int((Double(image.width) * scale).rounded()))
+      let height = max(1, Int((Double(image.height) * scale).rounded()))
+      let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+      guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        throw Failure.cannotEncode
+      }
+      context.interpolationQuality = .high
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      guard let scaled = context.makeImage() else { throw Failure.cannotEncode }
+      thumbnail = scaled
+    }
+    try writeThumbnailImage(thumbnail, to: url)
+  }
   private func writeThumbnail(source: CGImageSource, to url: URL) throws {
     guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
       kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceThumbnailMaxPixelSize: Self.thumbnailPixelLimit, kCGImageSourceShouldCacheImmediately: true
     ] as CFDictionary) else { throw Failure.invalidImage }
+    try writeThumbnailImage(thumbnail, to: url)
+  }
+  private func writeThumbnailImage(_ thumbnail: CGImage, to url: URL) throws {
     let temporary = root.appending(path: "staging/\(UUID().uuidString).png")
     defer { try? files.removeItem(at: temporary) }
     guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.png.identifier as CFString, 1, nil) else {
@@ -218,14 +241,6 @@ nonisolated struct ImageAsset: Codable, Equatable, Sendable {
     var hash = SHA256()
     hash.update(data: Data(type.utf8))
     hash.update(data: data)
-    return hash.finalize().map { String(format: "%02x", $0) }.joined()
-  }
-  private func fileFingerprint(_ url: URL, type: String) throws -> String {
-    let handle = try FileHandle(forReadingFrom: url)
-    defer { try? handle.close() }
-    var hash = SHA256()
-    hash.update(data: Data(type.utf8))
-    while let data = try handle.read(upToCount: 65_536), !data.isEmpty { hash.update(data: data) }
     return hash.finalize().map { String(format: "%02x", $0) }.joined()
   }
 }

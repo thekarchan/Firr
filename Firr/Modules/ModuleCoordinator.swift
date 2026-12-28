@@ -412,14 +412,16 @@ import UniformTypeIdentifiers
         let session = AnnotationSession(image: image, initialCornerRadius: cornerRadius,
                                         styleDefaults: AnnotationToolStyleDefaults(persistent: true))
         let publishedImage = cornerRadius == nil ? image : try AnnotationRenderer().render(session: session)
+        var preencodedPNG: Data?
         if CaptureOutput.configured == .file {
           self.pendingScreenshot = publishedImage
           self.pendingScreenshotSession = session
           self.hasPendingScreenshot = true
-          try await self.saveScreenshot(publishedImage)
+          preencodedPNG = try await self.saveScreenshot(publishedImage)
         }
         let saved = try AnnotationExport.publish(
           image: publishedImage,
+          preencodedPNG: preencodedPNG,
           copy: true,
           archive: cornerRadius == nil ? nil : (try? session.archive())
         )
@@ -439,15 +441,18 @@ import UniformTypeIdentifiers
     }
   }
 
-  private func saveScreenshot(_ image: CGImage) async throws {
+  @discardableResult
+  private func saveScreenshot(_ image: CGImage) async throws -> Data {
     try Task.checkCancellation()
     let folder: URL
     if let configured = CaptureFolder.configuredURL { folder = configured }
     else if let selected = try await CaptureFolder.choose() { folder = selected }
     else { throw CancellationError() }
     try Task.checkCancellation()
-    try CaptureFolder.save(image, to: folder)
+    let pngData = try AnnotationRenderer.pngData(for: image)
+    try CaptureFolder.save(image, pngData: pngData, to: folder)
     message = NSLocalizedString("Screenshot saved to file and copied.", comment: "")
+    return pngData
   }
   func retryPendingScreenshot() {
     guard let image = pendingScreenshot, !isCapturing else { return }
@@ -457,9 +462,9 @@ import UniformTypeIdentifiers
       guard let self else { return }
       defer { self.isCapturing = false; self.captureTask = nil }
       do {
-        try await self.saveScreenshot(image)
+        let pngData = try await self.saveScreenshot(image)
         let archive = session?.document.imageCornerStyle == .rounded ? (try? session?.archive()) : nil
-        _ = try AnnotationExport.publish(image: image, copy: true, archive: archive)
+        _ = try AnnotationExport.publish(image: image, preencodedPNG: pngData, copy: true, archive: archive)
         self.pendingScreenshot = nil; self.pendingScreenshotSession = nil; self.hasPendingScreenshot = false
       } catch is CancellationError { }
       catch { self.report(error, capture: true) }

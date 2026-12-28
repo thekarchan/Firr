@@ -989,7 +989,8 @@ import UniformTypeIdentifiers
     context.addPath(path); context.fillPath()
     context.restoreGState()
     context.saveGState()
-    context.setStrokeColor(mark.color.nsColor.cgColor); context.setLineWidth(1)
+    context.setStrokeColor(mark.color.nsColor.cgColor)
+    context.setLineWidth(max(1.5, (mark.fontSize * 0.08).rounded()))
     context.addPath(path); context.strokePath()
     context.restoreGState()
   }

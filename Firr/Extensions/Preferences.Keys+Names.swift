@@ -57,7 +57,7 @@ nonisolated extension Preferences.Keys {
   static let annotationToolColors = Preferences.Key<[String: AnnotationColor]>("firr.annotation.toolColors", default: [:], store: preferencesStore)
   static let annotationShapeFillColors = Preferences.Key<[String: AnnotationColor]>("firr.annotation.shapeFillColors", default: [:], store: preferencesStore)
   static let annotationToolStrokeWidths = Preferences.Key<[String: Double]>("firr.annotation.toolStrokeWidths", default: [:], store: preferencesStore)
-  static let annotationFontSize = Preferences.Key<Double>("firr.annotation.fontSize", default: 30, store: preferencesStore)
+  static let annotationFontSize = Preferences.Key<Double>("firr.annotation.fontSize", default: 36, store: preferencesStore)
   static let annotationSpotlightShape = Preferences.Key<AnnotationSpotlightShape>("firr.annotation.spotlightShape", default: .rectangle, store: preferencesStore)
   static let annotationArrowStyle = Preferences.Key<AnnotationArrowStyle>("firr.annotation.arrowStyle", default: .line, store: preferencesStore)
   static let annotationShapeTool = Preferences.Key<String>("firr.annotation.shapeTool", default: AnnotationTool.rectangle.rawValue, store: preferencesStore)

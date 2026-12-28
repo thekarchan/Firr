@@ -7,11 +7,15 @@ import UniformTypeIdentifiers
 @MainActor enum AnnotationExport {
   static let editableObjectsType = NSPasteboard.PasteboardType("com.thekarchan.Firr.editable-objects")
   /// A new content-addressed image record, never a mutation of the source record.
-  static func publish(image: CGImage, copy: Bool, recordCopy: Bool = false, history: History = .shared,
+  static func publish(image: CGImage, preencodedPNG: Data? = nil, copy: Bool, recordCopy: Bool = false, history: History = .shared,
                       clipboard: Clipboard = .shared, archive: CanvasArchive? = nil,
                       store: CanvasDocumentStore = .shared, editableObjects: Bool = false,
                       beforePublish: (() throws -> Void)? = nil) throws -> HistoryItem {
-    let asset = try Storage.shared.assets.save(image: image)
+    let asset = if let preencodedPNG {
+      try Storage.shared.assets.save(pngData: preencodedPNG, image: image)
+    } else {
+      try Storage.shared.assets.save(image: image)
+    }
     var contents = [HistoryItemContent(asset: asset)]
     if editableObjects, archive != nil {
       // Only a reference leaves the app; source resources stay in its private document store.
@@ -342,7 +346,55 @@ import UniformTypeIdentifiers
   }
 }
 
-@MainActor final class AnnotationWindowController: NSWindowController, NSWindowDelegate, NSSharingServiceDelegate {
+/// Owns in-flight Photos sharing exports independently of editor window lifetime
+/// so closing the canvas immediately after initiating export never aborts the import.
+@MainActor final class PhotosExportManager: NSObject, NSSharingServiceDelegate {
+  static let shared = PhotosExportManager()
+
+  private struct ActiveExport {
+    let service: NSSharingService
+    let file: URL
+    let timeoutTask: Task<Void, Never>
+  }
+
+  private var activeExports: [ObjectIdentifier: ActiveExport] = [:]
+
+  var activeCount: Int { activeExports.count }
+
+  func export(file: URL, using service: NSSharingService, timeout: Duration = .seconds(30)) {
+    let id = ObjectIdentifier(service)
+    finish(id)
+    service.delegate = self
+    let timeoutTask = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: timeout) } catch { return }
+      self?.finish(id)
+    }
+    activeExports[id] = ActiveExport(service: service, file: file, timeoutTask: timeoutTask)
+    service.perform(withItems: [file])
+  }
+
+  func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+    finish(ObjectIdentifier(sharingService))
+  }
+
+  func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+    LocalDiagnostics.shared.error(error, component: .annotation)
+    finish(ObjectIdentifier(sharingService))
+  }
+
+  func finish(_ service: NSSharingService) {
+    finish(ObjectIdentifier(service))
+  }
+
+  private func finish(_ id: ObjectIdentifier) {
+    guard let entry = activeExports.removeValue(forKey: id) else { return }
+    entry.timeoutTask.cancel()
+    entry.service.delegate = nil
+    try? FileManager.default.removeItem(at: entry.file)
+  }
+}
+
+@MainActor final class AnnotationWindowController: NSWindowController, NSWindowDelegate {
   let session: AnnotationSession
   let renderer = AnnotationRenderer()
   private let onClose: () -> Void
@@ -351,13 +403,11 @@ import UniformTypeIdentifiers
   var onActivate: (() -> Void)?
   private var draftTask: Task<Void, Never>?
   private var repairExportTask: Task<Void, Never>?
+  private var savePreparationTask: Task<(image: CGImage, pngData: Data, encodedResources: [UUID: Data]), Error>?
   private var recognitionID: UUID?
   private var closing = false
   var makePhotosService: () -> NSSharingService? = { NSSharingService(named: .addToIPhoto) }
-  private var photosService: NSSharingService?
-  private var photosSnapshot: (image: CGImage, archive: CanvasArchive, revision: Int)?
-  private var photosFile: URL?
-  private var photosConfirmationTask: Task<Void, Never>?
+  var photosExportManager: PhotosExportManager = .shared
   private var windowLevelObservation: Preferences.Observation?
   private var activationObservers = Set<AnyCancellable>()
   static let savedWindowFrameKey = Preferences.Key<String>("firr.annotationWindowFrame", default: "",
@@ -532,10 +582,12 @@ import UniformTypeIdentifiers
       let objectsOnly = editableObjects && !entireCanvas && session.hasEditableSelection
       let image = try renderer.render(session: session, selection: !entireCanvas, objectsOnly: objectsOnly)
       let entire = entireCanvas || session.selectedBounds == nil
+      let preencodedPNG = try session.cachedResource(for: image) ?? AnnotationRenderer.pngData(for: image)
+      session.cacheEncodedResource(preencodedPNG, ifMatching: image)
       let archive = try session.archive()
       let savedArchive = entire ? archive : CanvasArchive(primaryID: archive.primaryID, resources: archive.resources,
         timeline: [renderer.selectionDocument(session: session, objectsOnly: objectsOnly)], index: 0)
-      let item = try AnnotationExport.publish(image: image, copy: false, recordCopy: true, archive: savedArchive, editableObjects: objectsOnly)
+      let item = try AnnotationExport.publish(image: image, preencodedPNG: preencodedPNG, copy: false, recordCopy: true, archive: savedArchive, editableObjects: objectsOnly)
       if entire, let key = item.imageAsset?.fingerprint { sourceFingerprints.insert(key) }
       guard Clipboard.shared.copy(item, recordCopy: false) else { throw Clipboard.Failure.cannotCopy }
       if entire { session.markExported() }
@@ -670,74 +722,34 @@ import UniformTypeIdentifiers
     }
     do {
       session.commitPendingText?()
-      let image = try renderer.render(session: session)
       guard let service = makePhotosService() else {
         session.message = NSLocalizedString("Photos is unavailable. Save the image to a file instead.", comment: "")
         return
       }
+      let image = try renderer.render(session: session)
+      let pngData = try session.cachedResource(for: image) ?? AnnotationRenderer.pngData(for: image)
+      session.cacheEncodedResource(pngData, ifMatching: image)
       let archive = try session.archive()
       let file = FileManager.default.temporaryDirectory.appendingPathComponent("Firr-Photos-\(UUID().uuidString).png")
-      try AnnotationRenderer.pngData(for: image).write(to: file, options: .atomic)
-      photosFile = file
-      photosSnapshot = (image, archive, session.revision)
-      photosService = service
-      service.delegate = self
-      session.isSavingToPhotos = true
-      session.message = NSLocalizedString("Saving to Photos…", comment: "")
-      service.perform(withItems: [file])
-      photosConfirmationTask = Task { @MainActor [weak self, service] in
-        do { try await Task.sleep(for: .seconds(30)) } catch { return }
-        self?.photosConfirmationTimedOut(service)
+      let item: HistoryItem
+      do {
+        item = try AnnotationExport.publish(image: image, preencodedPNG: pngData, copy: true, recordCopy: true, archive: archive) {
+          try pngData.write(to: file, options: .atomic)
+        }
+      } catch {
+        try? FileManager.default.removeItem(at: file)
+        throw error
       }
+      if let fingerprint = item.imageAsset?.fingerprint { sourceFingerprints.insert(fingerprint) }
+      session.markExported()
+      if Preferences[.ocrModuleEnabled] { ModuleCoordinator.shared.enqueueOCR(for: item) }
+      photosExportManager.export(file: file, using: service)
+      closing = true
+      window?.close()
     } catch {
       LocalDiagnostics.shared.error(error, component: .annotation)
       session.message = error.localizedDescription
     }
-  }
-
-  func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-    guard sharingService === photosService, let snapshot = photosSnapshot else { return }
-    finishPhotosExport()
-    do {
-      let item = try AnnotationExport.publish(image: snapshot.image, copy: false, archive: snapshot.archive)
-      if let fingerprint = item.imageAsset?.fingerprint { sourceFingerprints.insert(fingerprint) }
-      if session.revision == snapshot.revision { session.markExported() }
-      session.message = NSLocalizedString("Saved to Photos.", comment: "")
-    } catch {
-      LocalDiagnostics.shared.error(error, component: .annotation)
-      session.message = NSLocalizedString("Saved to Photos, but unable to add it to history.", comment: "")
-    }
-  }
-
-  func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
-    guard sharingService === photosService else { return }
-    finishPhotosExport()
-    LocalDiagnostics.shared.error(error, component: .annotation)
-    session.message = NSLocalizedString("Unable to save to Photos. Try again or save to a file.", comment: "")
-  }
-
-  func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
-                      sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
-    window
-  }
-
-  // Some system Photos extensions import successfully without a terminal
-  // delegate callback. Release the busy state without asserting success.
-  func photosConfirmationTimedOut(_ service: NSSharingService) {
-    guard service === photosService else { return }
-    finishPhotosExport()
-    session.message = NSLocalizedString("Photos has not confirmed saving. Check Photos before trying again.", comment: "")
-  }
-
-  private func finishPhotosExport() {
-    photosConfirmationTask?.cancel()
-    photosConfirmationTask = nil
-    photosService?.delegate = nil
-    photosService = nil
-    photosSnapshot = nil
-    if let photosFile { try? FileManager.default.removeItem(at: photosFile) }
-    photosFile = nil
-    session.isSavingToPhotos = false
   }
 
   func makeSavePanel() -> (panel: NSSavePanel, accessedDirectory: URL?) {
@@ -759,31 +771,88 @@ import UniformTypeIdentifiers
     }
     guard let window else { return }
     session.commitPendingText?()
+    // Pre-render and encode PNG in the background while the user chooses a destination
+    // so confirming the save panel completes nearly instantaneously.
+    savePreparationTask?.cancel()
+    if let renderedImage = try? renderer.render(session: session) {
+      let cachedPNG = session.cachedResource(for: renderedImage)
+      let missingImages = session.prepareDraftSnapshot().missingImages
+      savePreparationTask = Task.detached(priority: .userInitiated) {
+        try Task.checkCancellation()
+        let pngData = try cachedPNG ?? AnnotationRenderer.pngData(for: renderedImage)
+        var encodedResources: [UUID: Data] = [:]
+        for (id, source) in missingImages {
+          try Task.checkCancellation()
+          if source === renderedImage {
+            encodedResources[id] = pngData
+          } else {
+            encodedResources[id] = try AnnotationRenderer.pngData(for: source)
+          }
+        }
+        return (renderedImage, pngData, encodedResources)
+      }
+    } else {
+      savePreparationTask = nil
+    }
     let (panel, accessedDirectory) = makeSavePanel()
     panel.beginSheetModal(for: window) { [weak self] response in
-      defer { accessedDirectory?.stopAccessingSecurityScopedResource() }
-      guard let self, response == .OK, let url = panel.url else { return }
-      do {
-        _ = try self.writePNG(to: url)
-        CaptureFolder.rememberSaveDirectory(for: url)
-        self.session.message = NSLocalizedString("Annotated image saved.", comment: "")
-      } catch {
-        LocalDiagnostics.shared.error(error, component: .annotation)
-        self.session.message = error.localizedDescription
+      guard let self else {
+        accessedDirectory?.stopAccessingSecurityScopedResource()
+        return
+      }
+      guard response == .OK, let url = panel.url else {
+        self.savePreparationTask?.cancel()
+        self.savePreparationTask = nil
+        accessedDirectory?.stopAccessingSecurityScopedResource()
+        return
+      }
+      let preparation = self.savePreparationTask
+      self.savePreparationTask = nil
+      Task { @MainActor [weak self] in
+        defer { accessedDirectory?.stopAccessingSecurityScopedResource() }
+        guard let self, !self.closing else { return }
+        if let prepared = try? await preparation?.value {
+          self.session.cacheEncodedResources(prepared.encodedResources)
+          _ = self.completeSaveToFolder(to: url, prepared: (prepared.image, prepared.pngData))
+        } else {
+          _ = self.completeSaveToFolder(to: url)
+        }
       }
     }
   }
-  @discardableResult func writePNG(to url: URL) throws -> HistoryItem {
+  @discardableResult func completeSaveToFolder(to url: URL, prepared: (image: CGImage, pngData: Data)? = nil) -> Bool {
+    do {
+      _ = try writePNG(to: url, prepared: prepared)
+      CaptureFolder.rememberSaveDirectory(for: url)
+      closing = true
+      window?.close()
+      return true
+    } catch {
+      LocalDiagnostics.shared.error(error, component: .annotation)
+      session.message = error.localizedDescription
+      return false
+    }
+  }
+  @discardableResult func writePNG(to url: URL, prepared: (image: CGImage, pngData: Data)? = nil) throws -> HistoryItem {
     session.commitPendingText?()
-    let image = try renderer.render(session: session)
-    let data = try AnnotationRenderer.pngData(for: image)
-    let item = try AnnotationExport.publish(image: image, copy: false, archive: session.archive()) {
+    let image: CGImage
+    let data: Data
+    if let prepared {
+      image = prepared.image
+      data = prepared.pngData
+    } else {
+      image = try renderer.render(session: session)
+      data = try session.cachedResource(for: image) ?? AnnotationRenderer.pngData(for: image)
+    }
+    session.cacheEncodedResource(data, ifMatching: image)
+    let item = try AnnotationExport.publish(image: image, preencodedPNG: data, copy: true, recordCopy: true, archive: session.archive()) {
       try data.write(to: url, options: .atomic)
     }
     if let key = item.imageAsset?.fingerprint {
       sourceFingerprints.insert(key)
     }
     session.markExported()
+    if Preferences[.ocrModuleEnabled] { ModuleCoordinator.shared.enqueueOCR(for: item) }
     return item
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -796,7 +865,7 @@ import UniformTypeIdentifiers
   func windowWillClose(_ notification: Notification) {
     ActionTiming.windowState("annotation", visible: false)
     closing = true; discardDraft()
-    finishPhotosExport()
+    savePreparationTask?.cancel(); savePreparationTask = nil
     windowLevelObservation?.invalidate(); windowLevelObservation = nil
     activationObservers.removeAll()
     if let window { Preferences[Self.savedWindowFrameKey] = NSStringFromRect(window.frame) }

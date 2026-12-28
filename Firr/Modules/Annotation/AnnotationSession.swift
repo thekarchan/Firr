@@ -38,7 +38,7 @@ import Observation
   private var colors: [AnnotationTool: AnnotationColor] = [:]
   private var shapeFills: [AnnotationTool: AnnotationColor] = [:]
   private var strokeWidths: [AnnotationTool: CGFloat] = [:]
-  private var storedFontSize: CGFloat = 30
+  private var storedFontSize: CGFloat = AnnotationScaleMetrics.baseFontSize
   private var storedSpotlightShape: AnnotationSpotlightShape = .rectangle
   private var storedArrowStyle: AnnotationArrowStyle = .line
   private var storedImageCornerStyle: CaptureCornerStyle = .rounded
@@ -74,7 +74,7 @@ import Observation
   var fontSize: CGFloat {
     guard persistent else { return storedFontSize }
     let raw = CGFloat(Preferences[.annotationFontSize])
-    return raw.isFinite ? min(144, max(8, raw)) : 30
+    return raw.isFinite ? min(144, max(8, raw)) : AnnotationScaleMetrics.baseFontSize
   }
 
   var spotlightShape: AnnotationSpotlightShape {
@@ -345,7 +345,7 @@ import Observation
     get { color(for: currentTargetTool) }
     set { applyToolColor(newValue, for: currentTargetTool) }
   }
-  var fontSize: CGFloat = 30
+  var fontSize: CGFloat = AnnotationScaleMetrics.baseFontSize
   var strokeWidth: CGFloat {
     get { strokeWidth(for: currentTargetTool) }
     set { applyToolStrokeWidth(newValue, for: currentTargetTool) }
@@ -2437,6 +2437,19 @@ import Observation
     for (id, data) in encoded where resources[id] == nil && sourceImages[id] != nil {
       resources[id] = data
     }
+  }
+
+  func cacheEncodedResource(_ data: Data, ifMatching image: CGImage) {
+    for (id, source) in sourceImages where source === image && resources[id] == nil {
+      resources[id] = data
+    }
+  }
+
+  func cachedResource(for image: CGImage) -> Data? {
+    for (id, source) in sourceImages where source === image {
+      if let data = resources[id] { return data }
+    }
+    return nil
   }
 
   func archive() throws -> CanvasArchive {

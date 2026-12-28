@@ -147,14 +147,14 @@ nonisolated enum AnnotationArrowStyle: String, Codable, CaseIterable, Identifiab
 /// at 2× the short side so annotations remain proportional to the visible content.
 nonisolated struct AnnotationScaleMetrics: Equatable, Sendable {
   static let baselineExtent: CGFloat = 1000
-  static let minimumScale: CGFloat = 0.35
+  static let minimumScale: CGFloat = 0.55
   static let maximumScale: CGFloat = 8.0
 
-  static let baseStrokeWidth: CGFloat = 3
-  static let baseRulerWidth: CGFloat = 2
-  static let baseStepWidth: CGFloat = 5
-  static let baseFontSize: CGFloat = 30
-  static let baseMeasurementFontSize: CGFloat = 12
+  static let baseStrokeWidth: CGFloat = 5
+  static let baseRulerWidth: CGFloat = 3
+  static let baseStepWidth: CGFloat = 6
+  static let baseFontSize: CGFloat = 36
+  static let baseMeasurementFontSize: CGFloat = 14
 
   static let baseMaxStrokeWidth: CGFloat = 40
   static let baseMinFontSize: CGFloat = 8
@@ -232,15 +232,16 @@ nonisolated struct AnnotationScaleMetrics: Equatable, Sendable {
   }
 
   var fontSizePresets: [Int] {
-    Self.scaledAscendingPresets([14, 18, 24, 32, 48], scale: scale,
+    Self.scaledAscendingPresets([18, 24, 36, 48, 64], scale: scale,
       lower: Int(fontSizeRange.lowerBound), upper: Int(fontSizeRange.upperBound), minStep: 2)
   }
 
   var strokeWidthPresets: [(pixelWidth: Int, previewHeight: CGFloat)] {
-    let base: [CGFloat] = [3, 6, 12, 20]
+    let base: [CGFloat] = [5, 9, 15, 24]
+    let previewHeights: [CGFloat] = [3, 6, 12, 20]
     let upper = Int(strokeWidthRange(for: .arrow).upperBound)
     let scaled = Self.scaledAscendingPresets(base, scale: scale, lower: 1, upper: upper, minStep: 1)
-    return zip(scaled, base).map { ($0, $1) }
+    return zip(scaled, previewHeights).map { ($0, $1) }
   }
 
   var stepWidthPresets: [(pixelWidth: Int, previewDiameter: CGFloat)] {
