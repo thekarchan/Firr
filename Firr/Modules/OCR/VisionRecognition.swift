@@ -72,19 +72,28 @@ nonisolated enum VisionRecognition {
 
     // 1. Keep physical lines mode or explicit vision-only
     if visionOnly || lineBreakMode == "physical" {
-      return try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: timings, options: visionOptions)
+      return try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: timings,
+        options: visionOptions, resolveTables: lineBreakMode != "natural")
     }
 
     // 2. Primary pipeline for Smart and Natural modes (Live Text is primary engine)
     if ImageAnalyzer.isSupported {
       let initialTimings = timings
+      let layoutDeadline = decodeStart.advanced(by: .seconds(2))
       let primaryBlock: @Sendable () async throws -> OCRWorkerResponse = {
         let response = try await recognizeWithLiveText(image: image, orientation: orientation, languages: languages, timings: initialTimings)
-        return try await OCRRecognitionPipeline.refineLayout(response, mode: lineBreakMode,
-          deadline: decodeStart.advanced(by: .seconds(1))) { text in
+        return try await OCRRecognitionPipeline.refineStructuredLayout(response, mode: lineBreakMode,
+          deadline: layoutDeadline) { text in
           let vision = try await recognizeWithVisionDetails(image: image, orientation: orientation, languages: languages,
-            timings: [:], detectBarcode: false, options: visionOptions)
-          return OCRLayoutClassifier.restoreBreaks(liveText: text, lines: vision.lines)
+            timings: [:], detectBarcode: false, options: visionOptions, resolveTables: false)
+          if let structured = try await resolveStructuredTable(lines: vision.lines, liveText: text, image: image,
+            orientation: orientation, languages: languages, deadline: layoutDeadline) {
+            return structured
+          }
+          return OCRRecognizedContent(
+            text: OCRLayoutClassifier.restoreBreaks(liveText: text, lines: vision.lines),
+            html: nil
+          )
         }
       }
 
@@ -93,7 +102,7 @@ nonisolated enum VisionRecognition {
       }
       let response = try await OCRRecognitionPipeline.recognize(initialTimings: initialTimings, primary: primaryBlock, fallback: { measured in
         try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: measured,
-          detectBarcode: measured["barcode"] == nil, options: visionOptions)
+          detectBarcode: measured["barcode"] == nil, options: visionOptions, resolveTables: lineBreakMode != "natural")
       })
       // The system service can report success with an empty transcript when
       // model initialization fails. Require independent evidence of text first.
@@ -104,12 +113,14 @@ nonisolated enum VisionRecognition {
         var recovery = visionOptions
         recovery.preferCompatibleRevision = !languages.isEmpty
         let recovered = try await recognizeWithVision(image: image, orientation: orientation, languages: languages,
-          timings: response.timings ?? initialTimings, detectBarcode: false, options: recovery)
+          timings: response.timings ?? initialTimings, detectBarcode: false, options: recovery,
+          resolveTables: lineBreakMode != "natural")
         return recovered.withDiagnostics(.init(primary: .liveText, engine: .vision, fallbackReason: .empty))
       }
     }
 
-    let response = try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: timings, options: visionOptions)
+    let response = try await recognizeWithVision(image: image, orientation: orientation, languages: languages, timings: timings,
+      options: visionOptions, resolveTables: lineBreakMode != "natural")
     if !visionOnly {
       return response.withDiagnostics(.init(primary: .liveText, engine: response.diagnostics?.engine ?? .vision, fallbackReason: .unavailable))
     }
@@ -173,7 +184,8 @@ nonisolated enum VisionRecognition {
   // compatibility path retains its separate, unresolved first-use latency gate.
   @concurrent private static func recognizeWithVisionDetails(image: CGImage, orientation: CGImagePropertyOrientation, languages: [String],
                                                             timings initialTimings: [String: Double], detectBarcode: Bool = true,
-                                                            options: VisionOptions = .init()) async throws -> (response: OCRWorkerResponse, lines: [(text: String, box: CGRect)]) {
+                                                            options: VisionOptions = .init(),
+                                                            resolveTables: Bool = true) async throws -> (response: OCRWorkerResponse, lines: [(text: String, box: CGRect)]) {
     var timings = initialTimings
     let initializeStart = ContinuousClock.now
     let startedAt = ContinuousClock.now
@@ -231,6 +243,12 @@ nonisolated enum VisionRecognition {
       cancellation.withLock { $0.cancel() }
     }
     timings["recognize"] = (timings["recognize"] ?? 0) + ActionTiming.milliseconds(since: recognizeStart)
+    if resolveTables, !lines.isEmpty,
+       let structured = try await resolveStructuredTable(lines: lines, image: image, orientation: orientation,
+         languages: languages, deadline: .now.advanced(by: .milliseconds(1200))) {
+      return (OCRWorkerResponse(text: structured.text, html: structured.html, timings: timings,
+        diagnostics: .init(primary: .vision, engine: .vision)), lines)
+    }
     let text = lines.map(\.text).joined(separator: "\n")
     if !detectBarcode || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return (OCRWorkerResponse(text: text, timings: timings, diagnostics: .init(primary: .vision, engine: .vision)), lines)
@@ -244,9 +262,161 @@ nonisolated enum VisionRecognition {
 
   @concurrent private static func recognizeWithVision(image: CGImage, orientation: CGImagePropertyOrientation, languages: [String],
                                                     timings initialTimings: [String: Double], detectBarcode: Bool = true,
-                                                    options: VisionOptions = .init()) async throws -> OCRWorkerResponse {
+                                                    options: VisionOptions = .init(),
+                                                    resolveTables: Bool = true) async throws -> OCRWorkerResponse {
     try await recognizeWithVisionDetails(image: image, orientation: orientation, languages: languages,
-                                         timings: initialTimings, detectBarcode: detectBarcode, options: options).response
+                                         timings: initialTimings, detectBarcode: detectBarcode, options: options,
+                                         resolveTables: resolveTables).response
+  }
+
+  @concurrent private static func resolveStructuredTable(
+    lines: [(text: String, box: CGRect)],
+    liveText: String? = nil,
+    image: CGImage,
+    orientation: CGImagePropertyOrientation,
+    languages: [String],
+    deadline: ContinuousClock.Instant?
+  ) async throws -> OCRRecognizedContent? {
+    try Task.checkCancellation()
+    var geometricElements = OCRTableLayout.extractGeometricElements(from: lines)
+    if let liveText {
+      geometricElements = OCRTableLayout.reconcileWithLiveText(elements: geometricElements, liveText: liveText)
+    }
+    let geometricOutput = OCRTableLayout.composeStructuredOutput(elements: geometricElements)
+    guard geometricOutput != nil || OCRTableLayout.mayContainMultiColumnTable(lines: lines) else {
+      return nil
+    }
+
+    if #available(macOS 26.0, *) {
+      let docDeadline = deadline ?? .now.advanced(by: .milliseconds(1200))
+      if .now < docDeadline,
+         let docTables = try? await OCRRecognitionPipeline.beforeDeadline(docDeadline, perform: {
+           try await recognizeDocumentTables(image: image, orientation: orientation, languages: languages, referenceLines: lines)
+         }),
+         !docTables.isEmpty {
+        try Task.checkCancellation()
+        var merged = OCRTableLayout.mergeDocumentAndGeometric(documentTables: docTables, lines: lines)
+        if let liveText {
+          merged = OCRTableLayout.reconcileWithLiveText(elements: merged, liveText: liveText)
+        }
+        if let structured = OCRTableLayout.composeStructuredOutput(elements: merged) {
+          return structured
+        }
+      }
+      try Task.checkCancellation()
+    }
+    return geometricOutput
+  }
+
+  @available(macOS 26.0, *)
+  @concurrent private static func recognizeDocumentTables(
+    image: CGImage,
+    orientation: CGImagePropertyOrientation,
+    languages: [String],
+    referenceLines: [(text: String, box: CGRect)]
+  ) async throws -> [OCRTableBlock] {
+    try Task.checkCancellation()
+    var request = RecognizeDocumentsRequest()
+    request.barcodeDetectionOptions.enabled = false
+    request.textRecognitionOptions.useLanguageCorrection = true
+    request.textRecognitionOptions.automaticallyDetectLanguage = languages.isEmpty
+    let resolved = languages.isEmpty ? ["zh-Hans", "zh-Hant", "ja-JP", "ko-KR", "en-US"] : languages
+    request.textRecognitionOptions.recognitionLanguages = resolved.map { Locale.Language(identifier: $0) }
+
+    let observations = try await OCRStage.measureAsync("Document.Recognize") {
+      try await request.perform(on: image, orientation: orientation)
+    }
+    try Task.checkCancellation()
+
+    var claimedLineIndices = Set<Int>()
+    var tables: [OCRTableBlock] = []
+
+    for observation in observations {
+      for table in observation.document.tables {
+        var seenSpans = Set<String>()
+        var cells: [OCRTableCell] = []
+        for row in table.rows {
+          for cell in row {
+            let key = "\(cell.rowRange.lowerBound):\(cell.rowRange.upperBound):\(cell.columnRange.lowerBound):\(cell.columnRange.upperBound)"
+            guard seenSpans.insert(key).inserted else { continue }
+            let cellRect = cell.content.boundingRegion.boundingBox.cgRect
+            let matchedText = textFromReferenceLines(
+              referenceLines,
+              inside: cellRect,
+              claimed: &claimedLineIndices
+            )
+            let fallbackText = cell.content.text.transcript
+              .split(whereSeparator: \.isNewline)
+              .map { $0.trimmingCharacters(in: .whitespaces) }
+              .filter { !$0.isEmpty }
+              .joined(separator: "\n")
+            cells.append(OCRTableCell(
+              text: matchedText ?? fallbackText,
+              rowRange: cell.rowRange,
+              columnRange: cell.columnRange
+            ))
+          }
+        }
+        let maxRow = (cells.map(\.rowRange.upperBound).max() ?? -1) + 1
+        let maxCol = (cells.map(\.columnRange.upperBound).max() ?? -1) + 1
+        let rowCount = max(table.rows.count, maxRow)
+        let colCount = max(table.columns.count, maxCol)
+        guard rowCount >= 1, colCount >= 2 else { continue }
+        tables.append(OCRTableBlock(
+          boundingBox: table.boundingRegion.boundingBox.cgRect,
+          rowCount: rowCount,
+          columnCount: colCount,
+          cells: cells
+        ))
+      }
+    }
+    return tables
+  }
+
+  /// Prefer uncropped full-image Vision glyphs located inside a cell's bounding box so
+  /// tight cell border strokes never clip leading strokes (e.g. turning "鼠标" into "［标").
+  private static func textFromReferenceLines(
+    _ referenceLines: [(text: String, box: CGRect)],
+    inside cellRect: CGRect,
+    claimed: inout Set<Int>
+  ) -> String? {
+    guard cellRect.width > 0, cellRect.height > 0 else { return nil }
+    var matched: [(index: Int, text: String, box: CGRect)] = []
+    for (idx, line) in referenceLines.enumerated() where !claimed.contains(idx) {
+      let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { continue }
+      let center = CGPoint(x: line.box.midX, y: line.box.midY)
+      if cellRect.contains(center) {
+        matched.append((idx, trimmed, line.box))
+      }
+    }
+    guard !matched.isEmpty else { return nil }
+    for item in matched { claimed.insert(item.index) }
+
+    // Group fragments inside the cell into top-to-bottom visual lines.
+    let sorted = matched.sorted {
+      abs($0.box.midY - $1.box.midY) > min($0.box.height, $1.box.height) * 0.45
+        ? $0.box.midY > $1.box.midY
+        : $0.box.minX < $1.box.minX
+    }
+    var cellRows: [[(text: String, box: CGRect)]] = []
+    for item in sorted {
+      if let lastIdx = cellRows.indices.last,
+         let anchor = cellRows[lastIdx].first,
+         abs(item.box.midY - anchor.box.midY) <= max(item.box.height, anchor.box.height) * 0.48 {
+        cellRows[lastIdx].append((item.text, item.box))
+      } else {
+        cellRows.append([(item.text, item.box)])
+      }
+    }
+    return cellRows.map { rowItems in
+      let ordered = rowItems.sorted { $0.box.minX < $1.box.minX }
+      return ordered.reduce("") { acc, part in
+        guard !acc.isEmpty else { return part.text }
+        let joiner = (acc.last?.isASCII == true && part.text.first?.isASCII == true) ? " " : ""
+        return acc + joiner + part.text
+      }
+    }.joined(separator: "\n")
   }
 
   @concurrent private static func performVisionRequest<R: VNRequest, T>(

@@ -69,7 +69,7 @@ import Observation
   private var surfaceStyleObservation: Preferences.Observation?
   init(plan: CapturePlan, excluding: Set<UInt32>, completion: @escaping (Result<CGImage, Error>?) -> Void) {
     self.plan = plan; self.excluded = excluding; self.completion = completion
-    let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 470, height: 140), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
+    let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 470, height: 140), styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
     panel.title = NSLocalizedString("Scrolling capture", comment: ""); panel.isReleasedWhenClosed = false
     panel.isFloatingPanel = true; panel.hidesOnDeactivate = false; panel.level = .floating; panel.applyFirrPanelSurfaceStyle(); panel.center()
     super.init(window: panel)

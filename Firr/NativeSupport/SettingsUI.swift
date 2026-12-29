@@ -258,7 +258,7 @@ extension Label where Title == Text, Icon == Image {
   private var surfaceStyleObservation: Preferences.Observation?
   init(panes: [SettingsUI.Pane], reusing window: NSWindow? = nil) {
     let window = window ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 610),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
     window.title = NSLocalizedString("preferences", comment: "")
     window.isReleasedWhenClosed = false
     window.contentMinSize = NSSize(width: 720, height: 460)

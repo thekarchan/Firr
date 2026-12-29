@@ -483,10 +483,11 @@ import UniformTypeIdentifiers
     let frame = placement.frame
     session.applyInitialZoom(placement.initialZoom)
     let contentRect = NSWindow.contentRect(forFrameRect: frame, styleMask: [.titled, .closable, .resizable])
+    let titlebarHeight = max(0, frame.height - contentRect.height)
     let minimumContentSize = CGSize(width: min(AnnotationWindowPlacement.minContentSize.width, contentRect.width),
-      height: min(AnnotationWindowPlacement.minContentSize.height, contentRect.height))
-    let window = AnnotationEditorWindow(contentRect: contentRect,
-                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+      height: min(AnnotationWindowPlacement.minContentSize.height, contentRect.height) + titlebarHeight)
+    let window = AnnotationEditorWindow(contentRect: frame,
+                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
     window.title = "Firr"
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed

@@ -21,6 +21,14 @@ nonisolated enum OCRRecognitionPipeline {
   @concurrent static func refineLayout(_ response: OCRWorkerResponse, mode: String,
     deadline: ContinuousClock.Instant,
     restore: @escaping @Sendable (String) async throws -> String) async throws -> OCRWorkerResponse {
+    try await refineStructuredLayout(response, mode: mode, deadline: deadline) { text in
+      OCRRecognizedContent(text: try await restore(text), html: nil)
+    }
+  }
+
+  @concurrent static func refineStructuredLayout(_ response: OCRWorkerResponse, mode: String,
+    deadline: ContinuousClock.Instant,
+    restore: @escaping @Sendable (String) async throws -> OCRRecognizedContent) async throws -> OCRWorkerResponse {
     try Task.checkCancellation()
     guard mode == "auto" || mode == "smart", response.diagnostics?.engine == .liveText,
       let text = response.text, text.contains(where: { !$0.isWhitespace }),
@@ -28,9 +36,9 @@ nonisolated enum OCRRecognitionPipeline {
 
     let restored = try? await beforeDeadline(deadline) { try await restore(text) }
     try Task.checkCancellation()
-    guard let restored, restored != text else { return response }
-    return OCRWorkerResponse(text: restored, boxes: response.boxes, failed: response.failed, timings: response.timings,
-      sensitiveRegions: response.sensitiveRegions, unlocatedCount: response.unlocatedCount,
+    guard let restored, restored.text != text || restored.html != nil else { return response }
+    return OCRWorkerResponse(text: restored.text, html: restored.html, boxes: response.boxes, failed: response.failed,
+      timings: response.timings, sensitiveRegions: response.sensitiveRegions, unlocatedCount: response.unlocatedCount,
       resourceUsage: response.resourceUsage, failure: response.failure, diagnostics: response.diagnostics)
   }
 

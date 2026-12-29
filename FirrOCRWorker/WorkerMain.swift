@@ -119,7 +119,7 @@ import ImageIO
     }
     var timings = response.timings ?? [:]
     timings["workerTotal"] = ActionTiming.milliseconds(since: processingStart)
-    return OCRWorkerResponse(text: response.text, boxes: response.boxes, failed: response.failed, timings: timings,
+    return OCRWorkerResponse(text: response.text, html: response.html, boxes: response.boxes, failed: response.failed, timings: timings,
       sensitiveRegions: response.sensitiveRegions, unlocatedCount: response.unlocatedCount,
       resourceUsage: DiagnosticResourceUsage.read(), diagnostics: response.diagnostics)
   }

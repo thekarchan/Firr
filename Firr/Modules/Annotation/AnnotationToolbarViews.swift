@@ -310,37 +310,54 @@ struct AnnotationMoreToolsContent<Properties: View, Actions: View>: View {
   @ViewBuilder let properties: (AnnotationTool) -> Properties
   @ViewBuilder let actions: () -> Actions
 
+  @State private var hoverIntentTask: Task<Void, Never>?
+
   private var maximumHeight: CGFloat { min(560, (NSScreen.main?.visibleFrame.height ?? 800) - 120) }
+
+  private func schedulePath(_ target: AnnotationToolMenuPath) {
+    hoverIntentTask?.cancel()
+    guard target != path else { return }
+    hoverIntentTask = Task { @MainActor in
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      path = target
+    }
+  }
+
+  private func setPathImmediately(_ target: AnnotationToolMenuPath) {
+    hoverIntentTask?.cancel()
+    path = target
+  }
+
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
       ScrollView {
         VStack(spacing: 2) {
           if let scope = spotlightSettingsScope {
             AnnotationToolMenuRow(title: "Magnification", symbol: "plus.magnifyingglass", hasSubmenu: true,
-              hover: { path = .properties(scope) }, action: { path = .properties(scope) })
+              hover: { schedulePath(.properties(scope)) }, action: { setPathImmediately(.properties(scope)) })
           }
           ForEach(items) { item in
             switch item {
             case .action(let action):
               AnnotationToolMenuRow(title: action.title, symbol: action.symbol, enabled: isEnabled(item),
-                hover: { path = .root }, action: { selectAction(action) })
+                hover: { schedulePath(.root) }, action: { selectAction(action) })
             case .tool(let tool):
               AnnotationToolMenuRow(title: tool.title, symbol: tool.symbol,
                 selected: activeTool == tool, hasSubmenu: hasProperties(tool), enabled: isEnabled(item),
-                hover: { path = hasProperties(tool) ? .properties(tool) : .root }, action: { selectTool(tool) })
+                hover: { schedulePath(hasProperties(tool) ? .properties(tool) : .root) }, action: { selectTool(tool) })
             case .shape:
               AnnotationToolMenuRow(title: "Shapes", symbol: "square.on.circle", selected: activeTool.isShape,
-                hasSubmenu: true, hover: { path = .shapes(nil) }, action: { path = .shapes(nil) })
+                hasSubmenu: true, hover: { schedulePath(.shapes(nil)) }, action: { setPathImmediately(.shapes(nil)) })
             case .privacy(let kind):
               AnnotationToolMenuRow(title: kind.title, symbol: kind.symbol, enabled: isEnabled(item),
-                hover: { path = .root }, action: { selectPrivacy(kind) })
+                hover: { schedulePath(.root) }, action: { selectPrivacy(kind) })
             }
           }
           if !items.isEmpty { Divider().padding(.vertical, 4) }
-          VStack(spacing: 2) { actions() }.onHover { if $0 { path = .root } }
+          VStack(spacing: 2) { actions() }.onHover { if $0 { schedulePath(.root) } }
           Divider().padding(.vertical, 4)
           AnnotationToolMenuRow(title: "Edit toolbar", symbol: "slider.horizontal.3",
-            hover: { path = .root }, action: customize)
+            hover: { schedulePath(.root) }, action: customize)
         }
         .padding(6)
       }
@@ -351,7 +368,7 @@ struct AnnotationMoreToolsContent<Properties: View, Actions: View>: View {
         VStack(spacing: 2) {
           ForEach([AnnotationTool.rectangle, .circle]) { tool in
             AnnotationToolMenuRow(title: tool.title, symbol: tool.symbol, selected: activeTool == tool,
-              hasSubmenu: true, hover: { path = .shapes(tool) }, action: { selectTool(tool) })
+              hasSubmenu: true, hover: { schedulePath(.shapes(tool)) }, action: { selectTool(tool) })
           }
         }
         .padding(6).frame(width: 212)
@@ -367,13 +384,14 @@ struct AnnotationMoreToolsContent<Properties: View, Actions: View>: View {
     .fixedSize(horizontal: true, vertical: false)
     .onKeyPress(.leftArrow) {
       switch path {
-      case .shapes(.some): path = .shapes(nil)
-      case .shapes(nil), .properties: path = .root
+      case .shapes(.some): setPathImmediately(.shapes(nil))
+      case .shapes(nil), .properties: setPathImmediately(.root)
       case .root: return .ignored
       }
       return .handled
     }
     .onExitCommand(perform: dismiss)
+    .onDisappear { hoverIntentTask?.cancel() }
     .firrTheme()
   }
 }

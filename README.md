@@ -11,6 +11,12 @@ A native macOS menu bar utility for screenshots, annotation, OCR, and clipboard 
 - Browse and search clipboard and image history; copy items or paste them into another app.
 - Configure shortcuts, capture behavior, history, and appearance.
 
+## Versioning
+
+Run `./script/bump-version.sh` once per new release and commit `Version.xcconfig`.
+Versions use `YY.MMDD.build` (e.g. `26.1228.39`) with the Singapore date and a
+continuous build number. Rebuilding the same release keeps its version.
+
 ## License
 
 GNU General Public License v3.0 only. See [LICENSE](LICENSE).

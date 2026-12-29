@@ -85,6 +85,7 @@ nonisolated struct OCRRecognitionDiagnostics: Codable, Sendable, Equatable {
 nonisolated struct OCRWorkerResponse: Codable, Sendable {
   let version: Int
   let text: String?
+  let html: String?
   let boxes: [TextBoundingBox]?
   let failed: Bool
   let timings: [String: Double]?
@@ -93,17 +94,17 @@ nonisolated struct OCRWorkerResponse: Codable, Sendable {
   let resourceUsage: DiagnosticResourceUsage?
   let failure: DiagnosticFailure?
   let diagnostics: OCRRecognitionDiagnostics?
-  init(text: String?, boxes: [TextBoundingBox]? = nil, failed: Bool = false, timings: [String: Double]? = nil,
+  init(text: String?, html: String? = nil, boxes: [TextBoundingBox]? = nil, failed: Bool = false, timings: [String: Double]? = nil,
        sensitiveRegions: [SensitiveTextRegion]? = nil, unlocatedCount: Int? = nil,
        resourceUsage: DiagnosticResourceUsage? = nil, failure: DiagnosticFailure? = nil,
        diagnostics: OCRRecognitionDiagnostics? = nil) {
-    version = OCRWorkerWire.version; self.text = text; self.boxes = boxes; self.failed = failed; self.timings = timings
+    version = OCRWorkerWire.version; self.text = text; self.html = html; self.boxes = boxes; self.failed = failed; self.timings = timings
     self.sensitiveRegions = sensitiveRegions; self.unlocatedCount = unlocatedCount
     self.resourceUsage = resourceUsage; self.failure = failure; self.diagnostics = diagnostics
   }
 
   func withDiagnostics(_ value: OCRRecognitionDiagnostics) -> Self {
-    Self(text: text, boxes: boxes, failed: failed, timings: timings, sensitiveRegions: sensitiveRegions,
+    Self(text: text, html: html, boxes: boxes, failed: failed, timings: timings, sensitiveRegions: sensitiveRegions,
       unlocatedCount: unlocatedCount, resourceUsage: resourceUsage, failure: failure, diagnostics: value)
   }
 }

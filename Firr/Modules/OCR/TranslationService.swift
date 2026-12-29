@@ -6,6 +6,7 @@ import Translation
 
 nonisolated enum TranslationService {
   /// Deduplicate within this operation only; retain no recognized text cache.
+  /// Preserves TSV cell boundaries (`\t`, empty cells, and quoted multi-line cells) when translating tables.
   struct LineBatch {
     struct Input: Equatable {
       let identifier: String
@@ -13,34 +14,79 @@ nonisolated enum TranslationService {
     }
     let lines: [String]
     let inputs: [Input]
-    private let destinations: [String: [Int]]
+    private let isTabular: Bool
+    private let tsvRows: [[String]]
+    private let lineDestinations: [String: [Int]]
+    private let cellDestinations: [String: [(row: Int, col: Int)]]
 
     init(text: String) {
-      lines = text.components(separatedBy: "\n")
-      var identifiers: [String: String] = [:]
-      var inputs: [Input] = []
-      var destinations: [String: [Int]] = [:]
-      for (index, line) in lines.enumerated() {
-        let stripped = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stripped.isEmpty else { continue }
-        let identifier: String
-        if let existing = identifiers[stripped] { identifier = existing }
-        else {
-          identifier = String(index)
-          identifiers[stripped] = identifier
-          inputs.append(Input(identifier: identifier, text: stripped))
+      if text.contains("\t") {
+        isTabular = true
+        lines = []
+        lineDestinations = [:]
+        let parsed = OCRTableLayout.parseTSV(text)
+        tsvRows = parsed
+        var identifiers: [String: String] = [:]
+        var inputs: [Input] = []
+        var destinations: [String: [(row: Int, col: Int)]] = [:]
+        for (r, row) in parsed.enumerated() {
+          for (c, cell) in row.enumerated() {
+            let stripped = cell.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !stripped.isEmpty else { continue }
+            let identifier: String
+            if let existing = identifiers[stripped] {
+              identifier = existing
+            } else {
+              identifier = "\(r):\(c)"
+              identifiers[stripped] = identifier
+              inputs.append(Input(identifier: identifier, text: stripped))
+            }
+            destinations[identifier, default: []].append((r, c))
+          }
         }
-        destinations[identifier, default: []].append(index)
+        self.inputs = inputs
+        self.cellDestinations = destinations
+      } else {
+        isTabular = false
+        tsvRows = []
+        cellDestinations = [:]
+        lines = text.components(separatedBy: "\n")
+        var identifiers: [String: String] = [:]
+        var inputs: [Input] = []
+        var destinations: [String: [Int]] = [:]
+        for (index, line) in lines.enumerated() {
+          let stripped = line.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !stripped.isEmpty else { continue }
+          let identifier: String
+          if let existing = identifiers[stripped] { identifier = existing }
+          else {
+            identifier = String(index)
+            identifiers[stripped] = identifier
+            inputs.append(Input(identifier: identifier, text: stripped))
+          }
+          destinations[identifier, default: []].append(index)
+        }
+        self.inputs = inputs
+        self.lineDestinations = destinations
       }
-      self.inputs = inputs; self.destinations = destinations
     }
 
     func assembled(_ translations: [String: String]) throws -> String {
       guard translations.count == inputs.count else { throw Failure.translationFailed }
+      if isTabular {
+        var result = tsvRows
+        for input in inputs {
+          guard let text = translations[input.identifier] else { throw Failure.translationFailed }
+          for (r, c) in cellDestinations[input.identifier] ?? [] {
+            result[r][c] = text
+          }
+        }
+        return OCRTableLayout.formatTSV(result)
+      }
       var result = lines
       for input in inputs {
         guard let text = translations[input.identifier] else { throw Failure.translationFailed }
-        for index in destinations[input.identifier] ?? [] { result[index] = text }
+        for index in lineDestinations[input.identifier] ?? [] { result[index] = text }
       }
       return result.joined(separator: "\n")
     }

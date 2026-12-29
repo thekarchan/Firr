@@ -2205,6 +2205,331 @@ extension NativeApplicationTests {
     #expect(!OCRRecognitionPipeline.consumeDetachedTimeout())
   }
 
+  @Test func geometricMultiTableLayoutSeparatesStackedTablesWithDifferentColumnCountsAndEmptyCells() throws {
+    // Top table: 3 columns with an empty cell in row 2 col 1.
+    // Bottom table: 4 columns after a vertical gap, with different X tracks.
+    let lines: [(text: String, box: CGRect)] = [
+      ("姓名", CGRect(x: 0.08, y: 0.84, width: 0.06, height: 0.035)),
+      ("部门", CGRect(x: 0.36, y: 0.84, width: 0.06, height: 0.035)),
+      ("分数", CGRect(x: 0.64, y: 0.84, width: 0.06, height: 0.035)),
+      ("张三", CGRect(x: 0.08, y: 0.75, width: 0.06, height: 0.035)),
+      ("研发部", CGRect(x: 0.36, y: 0.75, width: 0.08, height: 0.035)),
+      ("95", CGRect(x: 0.66, y: 0.75, width: 0.04, height: 0.035)),
+      ("李四", CGRect(x: 0.08, y: 0.66, width: 0.06, height: 0.035)),
+      ("88", CGRect(x: 0.66, y: 0.66, width: 0.04, height: 0.035)),
+
+      ("产品", CGRect(x: 0.08, y: 0.36, width: 0.06, height: 0.035)),
+      ("单价", CGRect(x: 0.28, y: 0.36, width: 0.06, height: 0.035)),
+      ("数量", CGRect(x: 0.50, y: 0.36, width: 0.06, height: 0.035)),
+      ("合计", CGRect(x: 0.72, y: 0.36, width: 0.06, height: 0.035)),
+      ("键盘", CGRect(x: 0.08, y: 0.27, width: 0.06, height: 0.035)),
+      ("299", CGRect(x: 0.28, y: 0.27, width: 0.05, height: 0.035)),
+      ("2", CGRect(x: 0.52, y: 0.27, width: 0.03, height: 0.035)),
+      ("598", CGRect(x: 0.72, y: 0.27, width: 0.05, height: 0.035)),
+      ("鼠标", CGRect(x: 0.08, y: 0.18, width: 0.06, height: 0.035)),
+      ("159", CGRect(x: 0.28, y: 0.18, width: 0.05, height: 0.035)),
+      ("3", CGRect(x: 0.52, y: 0.18, width: 0.03, height: 0.035)),
+      ("477", CGRect(x: 0.72, y: 0.18, width: 0.05, height: 0.035))
+    ]
+
+    let elements = OCRTableLayout.extractGeometricElements(from: lines)
+    #expect(elements.filter(\.isTable).count == 2)
+    let output = try #require(OCRTableLayout.composeStructuredOutput(elements: elements))
+    let expectedTSV = [
+      "姓名\t部门\t分数",
+      "张三\t研发部\t95",
+      "李四\t\t88",
+      "",
+      "产品\t单价\t数量\t合计",
+      "键盘\t299\t2\t598",
+      "鼠标\t159\t3\t477"
+    ].joined(separator: "\n")
+    #expect(output.text == expectedTSV)
+    let html = try #require(output.html)
+    #expect(html.contains("<table>") && html.contains("<td>李四</td><td></td><td>88</td><td></td>"))
+    #expect(html.contains("<tr><td></td><td></td><td></td><td></td></tr>"))
+    #expect(html.contains("<td>键盘</td><td>299</td><td>2</td><td>598</td>"))
+  }
+
+  @Test func sideBySideAndDashboardMultiTablesAlignColumnsAndSpacerTracks() throws {
+    // 2x2 dashboard: Top-Left (2 cols), Top-Right (3 cols), Bottom-Left (3 cols), Bottom-Right (2 cols).
+    let topLeft = OCRTableBlock(
+      boundingBox: CGRect(x: 0.05, y: 0.58, width: 0.35, height: 0.30),
+      rowCount: 2,
+      columnCount: 2,
+      cells: [
+        .init(text: "月份", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "收入", rowRange: 0...0, columnRange: 1...1),
+        .init(text: "Q1", rowRange: 1...1, columnRange: 0...0),
+        .init(text: "120", rowRange: 1...1, columnRange: 1...1)
+      ]
+    )
+    let topRight = OCRTableBlock(
+      boundingBox: CGRect(x: 0.52, y: 0.58, width: 0.42, height: 0.30),
+      rowCount: 2,
+      columnCount: 3,
+      cells: [
+        .init(text: "地区", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "订单", rowRange: 0...0, columnRange: 1...1),
+        .init(text: "增速", rowRange: 0...0, columnRange: 2...2),
+        .init(text: "华东", rowRange: 1...1, columnRange: 0...0),
+        .init(text: "340", rowRange: 1...1, columnRange: 1...1),
+        .init(text: "12%", rowRange: 1...1, columnRange: 2...2)
+      ]
+    )
+    let bottomLeft = OCRTableBlock(
+      boundingBox: CGRect(x: 0.05, y: 0.12, width: 0.38, height: 0.30),
+      rowCount: 2,
+      columnCount: 3,
+      cells: [
+        .init(text: "渠道", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "UV", rowRange: 0...0, columnRange: 1...1),
+        .init(text: "转化", rowRange: 0...0, columnRange: 2...2),
+        .init(text: "自然", rowRange: 1...1, columnRange: 0...0),
+        .init(text: "900", rowRange: 1...1, columnRange: 1...1),
+        .init(text: "8%", rowRange: 1...1, columnRange: 2...2)
+      ]
+    )
+    let bottomRight = OCRTableBlock(
+      boundingBox: CGRect(x: 0.52, y: 0.12, width: 0.40, height: 0.30),
+      rowCount: 2,
+      columnCount: 2,
+      cells: [
+        .init(text: "等级", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "占比", rowRange: 0...0, columnRange: 1...1),
+        .init(text: "VIP", rowRange: 1...1, columnRange: 0...0),
+        .init(text: "35%", rowRange: 1...1, columnRange: 1...1)
+      ]
+    )
+
+    let output = try #require(OCRTableLayout.composeStructuredOutput(elements: [
+      .table(topLeft), .table(topRight), .table(bottomLeft), .table(bottomRight)
+    ]))
+    let rows = OCRTableLayout.parseTSV(output.text)
+    #expect(rows.count == 5)
+    // Left lane max width is 3 cols (0..2), col 3 is blank spacer, so both right-hand tables start at col 4!
+    #expect(rows[0] == ["月份", "收入", "", "", "地区", "订单", "增速"])
+    #expect(rows[1] == ["Q1", "120", "", "", "华东", "340", "12%"])
+    #expect(rows[2] == [""])
+    #expect(rows[3] == ["渠道", "UV", "转化", "", "等级", "占比"])
+    #expect(rows[4] == ["自然", "900", "8%", "", "VIP", "35%"])
+  }
+
+  @Test func mergedCellsAndMultiLineCellsPreserveSpansAcrossHTMLAndTranslation() throws {
+    let mergedTable = OCRTableBlock(
+      boundingBox: CGRect(x: 0.05, y: 0.20, width: 0.85, height: 0.65),
+      rowCount: 3,
+      columnCount: 3,
+      cells: [
+        .init(text: "大区", rowRange: 0...1, columnRange: 0...0),
+        .init(text: "上半年业绩", rowRange: 0...0, columnRange: 1...2),
+        .init(text: "Q1", rowRange: 1...1, columnRange: 1...1),
+        .init(text: "Q2", rowRange: 1...1, columnRange: 2...2),
+        .init(text: "华东\n重点区", rowRange: 2...2, columnRange: 0...0),
+        .init(text: "520", rowRange: 2...2, columnRange: 1...1),
+        .init(text: "610", rowRange: 2...2, columnRange: 2...2)
+      ]
+    )
+
+    let output = try #require(OCRTableLayout.composeStructuredOutput(elements: [.table(mergedTable)]))
+    let html = try #require(output.html)
+    #expect(html.contains("<td rowspan=\"2\">大区</td><td colspan=\"2\">上半年业绩</td>"))
+    #expect(html.contains("<tr><td>Q1</td><td>Q2</td></tr>"))
+    #expect(html.contains("华东<br style=\"mso-data-placement:same-cell;\" />重点区"))
+    #expect(output.text.contains("\"华东\n重点区\"\t520\t610"))
+
+    // Translate tabular TSV cell-by-cell and repopulate HTML without losing rowspan/colspan.
+    let batch = TranslationService.LineBatch(text: output.text)
+    var mapping: [String: String] = [:]
+    for input in batch.inputs {
+      switch input.text {
+      case "大区": mapping[input.identifier] = "Region"
+      case "上半年业绩": mapping[input.identifier] = "H1 Revenue"
+      case "华东\n重点区": mapping[input.identifier] = "East China\nKey Zone"
+      default: mapping[input.identifier] = input.text
+      }
+    }
+    let translatedTSV = try batch.assembled(mapping)
+    #expect(translatedTSV.contains("Region\tH1 Revenue"))
+    #expect(translatedTSV.contains("\tQ1\tQ2"))
+    #expect(translatedTSV.contains("\"East China\nKey Zone\"\t520\t610"))
+
+    let translatedHTML = try #require(OCRTableLayout.repopulateHTML(html, translatedTSV: translatedTSV))
+    #expect(translatedHTML.contains("<td rowspan=\"2\">Region</td><td colspan=\"2\">H1 Revenue</td>"))
+    #expect(translatedHTML.contains("<tr><td>Q1</td><td>Q2</td></tr>"))
+    #expect(translatedHTML.contains("East China<br style=\"mso-data-placement:same-cell;\" />Key Zone"))
+  }
+
+  @Test func proseAndSingleColumnMenusAreNotMisclassifiedAsTables() {
+    let prose: [(text: String, box: CGRect)] = [
+      ("自然语言处理是计算机科学领域与人工智能领域中的一个重要研究方向。", CGRect(x: 0.05, y: 0.80, width: 0.90, height: 0.04)),
+      ("它研究能实现人与计算机之间用自然语言进行有效通信的各种理论和方法。", CGRect(x: 0.05, y: 0.72, width: 0.90, height: 0.04)),
+      ("因此，这一领域的研究将涉及自然语言理解和自然语言生成两个核心维度。", CGRect(x: 0.05, y: 0.64, width: 0.88, height: 0.04))
+    ]
+    #expect(OCRTableLayout.composeStructuredOutput(elements: OCRTableLayout.extractGeometricElements(from: prose)) == nil)
+
+    let dropdown: [(text: String, box: CGRect)] = [
+      ("记录填写错误", CGRect(x: 0.42, y: 0.30, width: 0.14, height: 0.05)),
+      ("记录与划扣不符", CGRect(x: 0.42, y: 0.20, width: 0.17, height: 0.05)),
+      ("小类重复", CGRect(x: 0.42, y: 0.10, width: 0.10, height: 0.05))
+    ]
+    #expect(OCRTableLayout.composeStructuredOutput(elements: OCRTableLayout.extractGeometricElements(from: dropdown)) == nil)
+
+    let singleRowButtons = OCRTableBlock(
+      boundingBox: CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.08),
+      rowCount: 1,
+      columnCount: 2,
+      cells: [
+        .init(text: "Cancel", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "OK", rowRange: 0...0, columnRange: 1...1)
+      ]
+    )
+    let merged = OCRTableLayout.mergeDocumentAndGeometric(documentTables: [singleRowButtons], lines: [])
+    #expect(OCRTableLayout.composeStructuredOutput(elements: merged) == nil)
+  }
+
+  @Test func liveTextGlyphReconciliationRepairsSingleCharacterBorderConfusionsWithoutAlteringConfirmedCells() throws {
+    let table = OCRTableBlock(
+      boundingBox: CGRect(x: 0.05, y: 0.10, width: 0.85, height: 0.50),
+      rowCount: 3,
+      columnCount: 3,
+      cells: [
+        .init(text: "产品", rowRange: 0...0, columnRange: 0...0),
+        .init(text: "单价", rowRange: 0...0, columnRange: 1...1),
+        .init(text: "库存", rowRange: 0...0, columnRange: 2...2),
+        .init(text: "键盘", rowRange: 1...1, columnRange: 0...0),
+        .init(text: "299", rowRange: 1...1, columnRange: 1...1),
+        .init(text: "42", rowRange: 1...1, columnRange: 2...2),
+        .init(text: "［标", rowRange: 2...2, columnRange: 0...0),
+        .init(text: "159", rowRange: 2...2, columnRange: 1...1),
+        .init(text: "158", rowRange: 2...2, columnRange: 2...2)
+      ]
+    )
+    let liveText = "产品\n单价\n库存\n键盘\n299\n42\n鼠标\n159\n158"
+    let reconciled = OCRTableLayout.reconcileWithLiveText(elements: [.table(table)], liveText: liveText)
+    let output = try #require(OCRTableLayout.composeStructuredOutput(elements: reconciled))
+    #expect(output.text.contains("鼠标\t159\t158"))
+  }
+
+  @Test func endToEndMultiTableRecognitionCopiesTSVAndHTMLTableToPasteboard() async throws {
+    let board = Clipboard.defaultPasteboard
+    try #require(board.name != NSPasteboard.general.name)
+    let enabled = Preferences[.ocrModuleEnabled]
+    let languages = Preferences[.ocrLanguages]
+    let clipboardEnabled = Preferences[.clipboardModuleEnabled]
+    let removesBreaks = Preferences[.ocrRemoveLineBreaks]
+    let lineBreakMode = Preferences[.ocrLineBreakMode]
+    let coordinator = ModuleCoordinator()
+    defer {
+      coordinator.cancelOCR()
+      History.shared.clearAll()
+      Preferences[.ocrModuleEnabled] = enabled
+      Preferences[.ocrLanguages] = languages
+      Preferences[.clipboardModuleEnabled] = clipboardEnabled
+      Preferences[.ocrRemoveLineBreaks] = removesBreaks
+      Preferences[.ocrLineBreakMode] = lineBreakMode
+    }
+    Preferences[.ocrModuleEnabled] = true
+    Preferences[.ocrLanguages] = []
+    Preferences[.clipboardModuleEnabled] = false
+    Preferences[.ocrRemoveLineBreaks] = false
+    Preferences[.ocrLineBreakMode] = "auto"
+    Clipboard.shared.stop()
+    History.shared.clearAll()
+    board.clearContents()
+
+    let width = 1400, height = 1100
+    let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    let graphics = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = graphics
+    NSColor.white.setFill()
+    NSRect(x: 0, y: 0, width: width, height: height).fill()
+    NSColor.darkGray.setStroke()
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 44),
+      .foregroundColor: NSColor.black
+    ]
+
+    // Table 1 (top): merged header spanning 3 columns + 3x3 cells with an empty middle cell ("李四", "", "88").
+    let headerRect = NSRect(x: 80, y: 920, width: 1080, height: 100)
+    NSBezierPath.stroke(headerRect)
+    ("人员绩效统计表" as NSString).draw(at: NSPoint(x: headerRect.minX + 390, y: headerRect.minY + 26), withAttributes: attrs)
+
+    let table1 = [
+      ["姓名", "部门", "分数"],
+      ["张三", "研发部", "95"],
+      ["李四", "", "88"]
+    ]
+    for r in 0..<3 {
+      for c in 0..<3 {
+        let rect = NSRect(x: 80 + c * 360, y: 820 - r * 100, width: 360, height: 100)
+        NSBezierPath.stroke(rect)
+        if !table1[r][c].isEmpty {
+          (table1[r][c] as NSString).draw(at: NSPoint(x: rect.minX + 24, y: rect.minY + 26), withAttributes: attrs)
+        }
+      }
+    }
+
+    // Table 2 (bottom): separate 3x3 table separated by vertical whitespace.
+    let table2 = [
+      ["产品", "单价", "库存"],
+      ["键盘", "299", "42"],
+      ["显示器", "159", "108"]
+    ]
+    for r in 0..<3 {
+      for c in 0..<3 {
+        let rect = NSRect(x: 80 + c * 360, y: 320 - r * 100, width: 360, height: 100)
+        NSBezierPath.stroke(rect)
+        (table2[r][c] as NSString).draw(at: NSPoint(x: rect.minX + 24, y: rect.minY + 26), withAttributes: attrs)
+      }
+    }
+    NSGraphicsContext.restoreGraphicsState()
+
+    let image = try #require(bitmap.cgImage)
+    var outcome: Result<String, Error>?
+    coordinator.recognize(image: image) { outcome = $0 }
+    try await awaitIdle(coordinator)
+
+    let recognizedTSV = try #require(outcome).get()
+    let copiedString = try #require(board.string(forType: .string))
+    let copiedHTML = try #require(board.string(forType: .html))
+
+    #expect(copiedString == recognizedTSV)
+    #expect(copiedString.contains("姓名\t部门\t分数"))
+    #expect(copiedString.contains("张三\t研发部\t95"))
+    #expect(copiedString.contains("李四\t\t88"))
+    #expect(copiedString.contains("\n\n产品\t单价\t库存"))
+    #expect(copiedString.contains("键盘\t299\t42"))
+    #expect(copiedString.contains("显示器\t159\t108"))
+    #expect(copiedHTML.contains("<table>") && copiedHTML.contains("</table>"))
+    #expect(copiedHTML.contains("<td colspan=\"3\">人员绩效统计表</td>"))
+    #expect(copiedHTML.contains("<td>李四</td><td></td><td>88</td>"))
+
+    // Verify result panel line-break toggle clears HTML when flattened and restores TSV + HTML when re-enabled.
+    let panel = OCRResultPanel(text: recognizedTSV, html: copiedHTML, copied: true, onClose: {})
+    defer { panel.close() }
+    panel.toggleBreaks()
+    #expect(board.string(forType: .html) == nil)
+    #expect(board.string(forType: .string)?.contains("\t") == false)
+    panel.toggleBreaks()
+    #expect(board.string(forType: .string) == recognizedTSV)
+    #expect(board.string(forType: .html) == copiedHTML)
+
+    // Verify image history indexing + copyRecognizedText preserves both TSV and merged-cell HTML.
+    let pngData = try #require(bitmap.representation(using: .png, properties: [:]))
+    let asset = try Storage.shared.assets.save(data: pngData, type: "public.png")
+    let imageItem = try History.shared.add(HistoryItem(contents: [HistoryItemContent(asset: asset)])).item
+    coordinator.enqueueOCR(for: imageItem)
+    try await awaitIdle(coordinator)
+    board.clearContents()
+    coordinator.copyRecognizedText(for: imageItem)
+    #expect(board.string(forType: .string) == recognizedTSV)
+    #expect(board.string(forType: .html)?.contains("<td colspan=\"3\">人员绩效统计表</td>") == true)
+  }
+
 }
 
 /// Optional artifact output for visual review; normal test runs do not write preview files.

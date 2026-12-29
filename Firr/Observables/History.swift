@@ -221,8 +221,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   /// Insert before reading model relationships, including on macOS 14's SwiftData runtime.
   @discardableResult
-  func addText(_ text: String, application: String? = nil) throws -> HistoryItemDecorator {
-    let item = HistoryItem(contents: [HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue, value: Data(text.utf8))])
+  func addText(_ text: String, html: String? = nil, application: String? = nil) throws -> HistoryItemDecorator {
+    var contents = [HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue, value: Data(text.utf8))]
+    if let html, !html.isEmpty {
+      contents.append(HistoryItemContent(type: NSPasteboard.PasteboardType.html.rawValue, value: Data(html.utf8)))
+    }
+    let item = HistoryItem(contents: contents)
     do {
       try insertIntoStorage(item)
       item.application = application
@@ -376,6 +380,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       allPinnedItems.forEach(cleanup)
       filteredPinnedItems.removeAll()
       pinManager.removeAll()
+      OCRTableHTMLCache.clear()
     }
 
     Clipboard.shared.clear()

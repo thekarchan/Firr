@@ -14,7 +14,7 @@ import SwiftUI
 
   private init() {
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 580),
-                          styleMask: [.titled, .closable], backing: .buffered, defer: true)
+                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
     window.title = NSLocalizedString("Set up Firr", comment: "")
     window.isReleasedWhenClosed = false
     window.applyFirrPanelSurfaceStyle()

@@ -58,6 +58,13 @@ nonisolated enum OCRWorkerClient {
   @concurrent static func recognize(url: URL, languages: [String], id: UUID = UUID(), interactive: Bool = true, visionOnly: Bool = false,
                                    lineBreakMode: String? = nil,
                                    priority: OCRWorkerPool.Priority? = nil) async throws -> String {
+    try await recognizeStructured(url: url, languages: languages, id: id, interactive: interactive,
+                                  visionOnly: visionOnly, lineBreakMode: lineBreakMode, priority: priority).text
+  }
+
+  @concurrent static func recognizeStructured(url: URL, languages: [String], id: UUID = UUID(), interactive: Bool = true,
+                                              visionOnly: Bool = false, lineBreakMode: String? = nil,
+                                              priority: OCRWorkerPool.Priority? = nil) async throws -> OCRRecognizedContent {
     try Task.checkCancellation()
     let startedAt = ContinuousClock.now
     defer { ActionTiming.record("ocr.worker", from: startedAt) }
@@ -82,7 +89,7 @@ nonisolated enum OCRWorkerClient {
       ActionTiming.ocr(id: id, stage: "launchIPC", milliseconds: transport)
     }
     guard let text = response.text else { throw OCRWorkerFailure.invalidResponse }
-    return text
+    return OCRRecognizedContent(text: text, html: response.html)
   }
 
   /// Engine spans overlap (for example, perform is inside recognize). Subtract
@@ -797,7 +804,7 @@ actor OCRWorkerPool {
     let measured = result.map { response in
       var timings = response.timings ?? [:]
       timings["workerQueue"] = queueMilliseconds
-      return OCRWorkerResponse(text: response.text, boxes: response.boxes, failed: response.failed, timings: timings,
+      return OCRWorkerResponse(text: response.text, html: response.html, boxes: response.boxes, failed: response.failed, timings: timings,
         sensitiveRegions: response.sensitiveRegions, unlocatedCount: response.unlocatedCount,
         resourceUsage: response.resourceUsage, failure: response.failure, diagnostics: response.diagnostics)
     }

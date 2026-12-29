@@ -100,8 +100,8 @@ import UniformTypeIdentifiers
   private let captureConfiguration: @MainActor (CaptureKind) -> CaptureConfiguration
   private let waitForCaptureDelay: @MainActor (Duration) async throws -> Void
   private let captureImage: (@MainActor (CaptureKind, CaptureMode) async throws -> CGImage)?
-  private let recognizeText: @MainActor (URL, [String], UUID, Bool) async throws -> String
-  private let recognizeVisionText: @MainActor (URL, [String], UUID, Bool) async throws -> String
+  private let recognizeText: @MainActor (URL, [String], UUID, Bool) async throws -> OCRRecognizedContent
+  private let recognizeVisionText: @MainActor (URL, [String], UUID, Bool) async throws -> OCRRecognizedContent
   private let translateText: @MainActor (String, String) async throws -> String
 
   /// The scheduling path can run against controlled time and an image provider without requesting screen access.
@@ -110,11 +110,11 @@ import UniformTypeIdentifiers
                          delaySeconds: Preferences[.captureDelay])
   }, waitForCaptureDelay: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
        captureImage: (@MainActor (CaptureKind, CaptureMode) async throws -> CGImage)? = nil,
-       recognizeText: @escaping @MainActor (URL, [String], UUID, Bool) async throws -> String = { url, languages, id, interactive in
-         try await OCRService.recognize(url: url, languages: languages, id: id, interactive: interactive, lineBreakMode: Preferences[.ocrLineBreakMode])
+       recognizeStructuredText: @escaping @MainActor (URL, [String], UUID, Bool) async throws -> OCRRecognizedContent = { url, languages, id, interactive in
+         try await OCRService.recognizeStructured(url: url, languages: languages, id: id, interactive: interactive, lineBreakMode: Preferences[.ocrLineBreakMode])
        },
-       recognizeVisionText: @escaping @MainActor (URL, [String], UUID, Bool) async throws -> String = { url, languages, id, interactive in
-         try await OCRService.recognize(url: url, languages: languages, id: id, interactive: interactive, visionOnly: true, lineBreakMode: Preferences[.ocrLineBreakMode])
+       recognizeStructuredVisionText: @escaping @MainActor (URL, [String], UUID, Bool) async throws -> OCRRecognizedContent = { url, languages, id, interactive in
+         try await OCRService.recognizeStructured(url: url, languages: languages, id: id, interactive: interactive, visionOnly: true, lineBreakMode: Preferences[.ocrLineBreakMode])
        },
        translateText: @escaping @MainActor (String, String) async throws -> String = { text, target in
          try await TranslationService.translate(text: text, preferredTarget: target)
@@ -122,9 +122,41 @@ import UniformTypeIdentifiers
     self.captureConfiguration = captureConfiguration
     self.waitForCaptureDelay = waitForCaptureDelay
     self.captureImage = captureImage
-    self.recognizeText = recognizeText
-    self.recognizeVisionText = recognizeVisionText
+    self.recognizeText = recognizeStructuredText
+    self.recognizeVisionText = recognizeStructuredVisionText
     self.translateText = translateText
+  }
+
+  convenience init(
+    captureConfiguration: @escaping @MainActor (CaptureKind) -> CaptureConfiguration = { kind in
+      CaptureConfiguration(isEnabled: kind == .image ? Preferences[.captureModuleEnabled] : Preferences[.ocrModuleEnabled],
+                           delaySeconds: Preferences[.captureDelay])
+    },
+    waitForCaptureDelay: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    captureImage: (@MainActor (CaptureKind, CaptureMode) async throws -> CGImage)? = nil,
+    recognizeText: @escaping @MainActor (URL, [String], UUID, Bool) async throws -> String,
+    recognizeVisionText: (@MainActor (URL, [String], UUID, Bool) async throws -> String)? = nil,
+    translateText: @escaping @MainActor (String, String) async throws -> String = { text, target in
+      try await TranslationService.translate(text: text, preferredTarget: target)
+    }
+  ) {
+    self.init(
+      captureConfiguration: captureConfiguration,
+      waitForCaptureDelay: waitForCaptureDelay,
+      captureImage: captureImage,
+      recognizeStructuredText: { url, languages, id, interactive in
+        let text = try await recognizeText(url, languages, id, interactive)
+        return OCRRecognizedContent(text: text, html: OCRTableLayout.html(forTSV: text))
+      },
+      recognizeStructuredVisionText: { url, languages, id, interactive in
+        if let recognizeVisionText {
+          let text = try await recognizeVisionText(url, languages, id, interactive)
+          return OCRRecognizedContent(text: text, html: OCRTableLayout.html(forTSV: text))
+        }
+        return try await OCRService.recognizeStructured(url: url, languages: languages, id: id, interactive: interactive, visionOnly: true, lineBreakMode: Preferences[.ocrLineBreakMode])
+      },
+      translateText: translateText
+    )
   }
 
   func start() {
@@ -510,9 +542,15 @@ import UniformTypeIdentifiers
       return
     }
     do {
-      let saved = try History.shared.addText(OCRTextFormatting.defaultOutput(text), application: Bundle.main.bundleIdentifier).item
+      let cachedHTML = OCRTableHTMLCache.html(for: item.imageAsset?.fingerprint)
+      let deliveredHTML = OCRTextFormatting.defaultHTML(text: text, html: cachedHTML)
+      let saved = try History.shared.addText(
+        OCRTextFormatting.defaultOutput(text),
+        html: deliveredHTML,
+        application: Bundle.main.bundleIdentifier
+      ).item
       let copied = Clipboard.shared.copy(saved, recordCopy: false)
-      OCRResultPresenter.shared.show(text: text, copied: copied)
+      OCRResultPresenter.shared.show(text: text, html: cachedHTML ?? OCRTableLayout.html(forTSV: text), copied: copied)
     } catch {
       OCRResultPresenter.shared.showError(error.localizedDescription)
     }
@@ -639,7 +677,9 @@ import UniformTypeIdentifiers
         if let image = job.image { try await OCRService.prepare(image: image, at: job.url) }
         ActionTiming.ocr(id: job.id, stage: "encode", milliseconds: ActionTiming.milliseconds(since: prepareStart))
         let recognize = job.visionOnly ? self.recognizeVisionText : self.recognizeText
-        let text = try await recognize(job.url, job.languages, job.id, job.copyText)
+        let recognized = try await recognize(job.url, job.languages, job.id, job.copyText)
+        let text = recognized.text
+        let rawHTML = recognized.html ?? OCRTableLayout.html(forTSV: text)
         try Task.checkCancellation()
         guard self.activeJob?.id == job.id, Preferences[.ocrModuleEnabled] else {
           job.finish(.failure(CancellationError())); return
@@ -647,6 +687,7 @@ import UniformTypeIdentifiers
         let deliveryStart = ContinuousClock.now
         if let itemID = job.itemID {
           _ = try OCRMetadata.apply(text: text, id: itemID, fingerprint: job.fingerprint, in: Storage.shared)
+          OCRTableHTMLCache.store(rawHTML, for: job.fingerprint)
           History.shared.refreshSearchResults()
         }
         if job.copyText {
@@ -662,11 +703,19 @@ import UniformTypeIdentifiers
                 job.finish(.failure(CancellationError())); return
               }
               guard translated.contains(where: { !$0.isWhitespace }) else { throw TranslationService.Failure.translationFailed }
-              let saved = try History.shared.addText(OCRTextFormatting.defaultOutput(translated), application: Bundle.main.bundleIdentifier).item
+              let translatedHTML = OCRTableLayout.repopulateHTML(rawHTML, translatedTSV: translated)
+              let deliveredHTML = OCRTextFormatting.defaultHTML(text: translated, html: translatedHTML)
+              let saved = try History.shared.addText(
+                OCRTextFormatting.defaultOutput(translated),
+                html: deliveredHTML,
+                application: Bundle.main.bundleIdentifier
+              ).item
               let copied = job.copyResultIfUnchanged(saved)
               OCRResultPresenter.shared.showTranslation(
                 originalText: text,
+                originalHTML: rawHTML,
                 translatedText: translated,
+                translatedHTML: translatedHTML,
                 copied: copied,
                 targetLanguage: job.targetLanguage,
                 anchor: job.resultAnchor
@@ -685,9 +734,14 @@ import UniformTypeIdentifiers
               try Task.checkCancellation()
               guard self.activeJob?.id == job.id, Preferences[.ocrModuleEnabled] else { throw CancellationError() }
               LocalDiagnostics.shared.error(error, component: .translation)
-              _ = try History.shared.addText(OCRTextFormatting.defaultOutput(text), application: Bundle.main.bundleIdentifier)
+              _ = try History.shared.addText(
+                OCRTextFormatting.defaultOutput(text),
+                html: OCRTextFormatting.defaultHTML(text: text, html: rawHTML),
+                application: Bundle.main.bundleIdentifier
+              )
               OCRResultPresenter.shared.showTranslation(
                 originalText: text,
+                originalHTML: rawHTML,
                 translatedText: nil,
                 copied: false,
                 translationError: error.localizedDescription,
@@ -698,9 +752,14 @@ import UniformTypeIdentifiers
             }
           }
           else {
-            let saved = try History.shared.addText(OCRTextFormatting.defaultOutput(text), application: Bundle.main.bundleIdentifier).item
+            let deliveredHTML = OCRTextFormatting.defaultHTML(text: text, html: rawHTML)
+            let saved = try History.shared.addText(
+              OCRTextFormatting.defaultOutput(text),
+              html: deliveredHTML,
+              application: Bundle.main.bundleIdentifier
+            ).item
             let copied = job.copyResultIfUnchanged(saved)
-            OCRResultPresenter.shared.show(text: text, copied: copied, anchor: job.resultAnchor)
+            OCRResultPresenter.shared.show(text: text, html: rawHTML, copied: copied, anchor: job.resultAnchor)
             self.message = NSLocalizedString("Text saved and copied.", comment: "")
           }
         }

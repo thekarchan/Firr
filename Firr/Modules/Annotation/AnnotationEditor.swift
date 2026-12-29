@@ -422,10 +422,6 @@ struct AnnotationEditorView: View {
   @State private var showsToolbarEditor = false
   @State private var toolbarEditorEntries: [AnnotationToolbarEntry] = []
   @State private var toolbarEditorPresentationID = UUID()
-  @State private var moreDismissTask: Task<Void, Never>?
-  @State private var isHoveringMoreButton = false
-  @State private var isHoveringMorePopover = false
-  @State private var isMorePinnedByClick = false
   @State private var toast = ""
   @State private var fullStatusWidth: CGFloat?
   @State private var inlinePropertyMeasurement: AnnotationInlinePropertyMeasurement?
@@ -507,7 +503,7 @@ struct AnnotationEditorView: View {
         return true
       }
     }
-    .onDisappear { session.dismissStylePanel = nil; moreDismissTask?.cancel() }
+    .onDisappear { session.dismissStylePanel = nil }
     .sheet(isPresented: $showsToolbarEditor) {
       AnnotationToolbarCustomizationView(configuration: $toolbarConfiguration, visibleEntries: toolbarEditorEntries)
         .id(toolbarEditorPresentationID)
@@ -527,12 +523,6 @@ struct AnnotationEditorView: View {
       if !presented, value.wrappedValue, let event = NSApp.currentEvent,
          event.type == .keyDown, event.keyCode == 53 {
         session.dismissedStylePanelEscapeTimestamp = event.timestamp
-      }
-      if !presented {
-        isMorePinnedByClick = false
-        isHoveringMoreButton = false
-        isHoveringMorePopover = false
-        moreDismissTask?.cancel()
       }
       value.wrappedValue = presented
     })
@@ -1441,55 +1431,12 @@ struct AnnotationEditorView: View {
     return false
   }
 
-  private func isMouseInsideMoreScope() -> Bool {
-    if isHoveringMoreButton || isHoveringMorePopover { return true }
-    let mouse = NSEvent.mouseLocation
-    for window in NSApp.windows where window.isVisible && !(window is AnnotationEditorWindow) {
-      if Self.isAttachedToEditorWindow(window) || window.level >= .popUpMenu {
-        if window.frame.insetBy(dx: -10, dy: -10).contains(mouse) {
-          return true
-        }
-      }
-    }
-    return false
-  }
-
-  private func openMoreTools() {
-    moreDismissTask?.cancel()
-    if !showsMore { moreMenuPath = .root }
-    showsMore = true
-  }
-
-  private func toggleMoreToolsByClick() {
-    moreDismissTask?.cancel()
+  private func toggleMoreTools() {
     if showsMore {
-      isMorePinnedByClick = false
       showsMore = false
     } else {
-      isMorePinnedByClick = true
-      openMoreTools()
-    }
-  }
-
-  private func openMoreToolsByHover() {
-    moreDismissTask?.cancel()
-    if !showsMore {
-      isMorePinnedByClick = false
-      openMoreTools()
-    }
-  }
-
-  private func scheduleMoreDismissIfNeeded() {
-    moreDismissTask?.cancel()
-    guard !isMorePinnedByClick else { return }
-    guard !isHoveringMoreButton && !isHoveringMorePopover else { return }
-    moreDismissTask = Task { @MainActor in
-      do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-      while NSEvent.pressedMouseButtons != 0 {
-        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-      }
-      if isMouseInsideMoreScope() { return }
-      showsMore = false
+      moreMenuPath = .root
+      showsMore = true
     }
   }
 
@@ -1504,8 +1451,6 @@ struct AnnotationEditorView: View {
   }
 
   private func performMoreAction(_ action: () -> Void) {
-    moreDismissTask?.cancel()
-    isMorePinnedByClick = false
     showsMore = false
     session.commitPendingText?()
     action()
@@ -1515,28 +1460,19 @@ struct AnnotationEditorView: View {
                              showsInlineProperties: Bool) -> some View {
     let spotlightSettingsScope = !showsInlineProperties && inlinePropertyProfile.controls.contains(.spotlightMagnification)
       ? session.tool : nil
-    return Button(action: toggleMoreToolsByClick) {
+    return Button(action: toggleMoreTools) {
       annotationToolbarIcon("ellipsis").frame(width: 32, height: 32)
     }
     .buttonStyle(AnnotationControlStyle(isSelected: showsMore))
     .annotationHelp(NSLocalizedString("More", comment: ""))
     .accessibilityLabel(Text("More"))
     .accessibilityIdentifier("annotation.more")
-    .onHover { inside in
-      isHoveringMoreButton = inside
-      if inside {
-        openMoreToolsByHover()
-      } else {
-        scheduleMoreDismissIfNeeded()
-      }
-    }
-    .popover(isPresented: stylePanelBinding($showsMore), arrowEdge: .top) {
+    .popover(isPresented: stylePanelBinding($showsMore), arrowEdge: .bottom) {
       AnnotationMoreToolsContent(path: $moreMenuPath, items: overflowItems, activeTool: session.tool,
         hasProperties: hasConfigurableProperties, isEnabled: moreItemEnabled,
         selectAction: { action in performMoreAction { performToolbarAction(action) } },
         selectTool: { tool in
           if hasConfigurableProperties(tool), NSApp.currentEvent?.modifierFlags.contains(.command) == true {
-            moreDismissTask?.cancel()
             moreMenuPath = tool.isShape ? .shapes(tool) : .properties(tool)
           } else {
             performMoreAction {
@@ -1554,23 +1490,10 @@ struct AnnotationEditorView: View {
             showsToolbarEditor = true
           }
         }, dismiss: {
-          isMorePinnedByClick = false
           showsMore = false
         }, spotlightSettingsScope: spotlightSettingsScope,
         properties: { tool in toolPropertiesPopover(for: tool, showsShapePicker: false) },
         actions: { moreCanvasActions })
-        .onMouseMove {
-          isHoveringMorePopover = true
-          moreDismissTask?.cancel()
-        }
-        .onHover { inside in
-          isHoveringMorePopover = inside
-          if inside {
-            moreDismissTask?.cancel()
-          } else {
-            scheduleMoreDismissIfNeeded()
-          }
-        }
     }
     .popover(isPresented: stylePanelBinding($showsFrame)) { canvasFramePopover }
   }

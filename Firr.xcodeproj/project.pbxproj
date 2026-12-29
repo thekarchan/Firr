@@ -18,6 +18,8 @@
 		514A3295334A420AAD72974F /* AnnotationToolbarConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCEE9A8C66F544B5958F3FAD /* AnnotationToolbarConfiguration.swift */; };
 		F17E20261025000000000002 /* OCRRecognitionPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17E20261025000000000001 /* OCRRecognitionPipeline.swift */; };
 		F17E20261025000000000003 /* OCRRecognitionPipeline.swift in Worker Sources */ = {isa = PBXBuildFile; fileRef = F17E20261025000000000001 /* OCRRecognitionPipeline.swift */; };
+		F18A20261229000000000002 /* OCRTableLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18A20261229000000000001 /* OCRTableLayout.swift */; };
+		F18A20261229000000000003 /* OCRTableLayout.swift in Worker Sources */ = {isa = PBXBuildFile; fileRef = F18A20261229000000000001 /* OCRTableLayout.swift */; };
 		F17D20261023000000000002 /* SensitiveTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17D20261023000000000001 /* SensitiveTextTests.swift */; };
 		EFA900000000000000000011 /* AppIntentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFA900000000000000000010 /* AppIntentTests.swift */; };
 		F17C20261023000000000002 /* SensitiveTextDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17C20261023000000000001 /* SensitiveTextDetector.swift */; };
@@ -266,6 +268,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F1AA00000000000000000003 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		F17520261105000000000003 /* HistoryInsertionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryInsertionTests.swift; sourceTree = "<group>"; };
 		F17520261105000000000001 /* ThrottlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThrottlerTests.swift; sourceTree = "<group>"; };
 		42FE40BED864C75C7FDD0BFB /* bn */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = bn; path = bn.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -355,6 +358,7 @@
 		060319C0E8BE4217B0BF78CF /* AnnotationToolbarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Modules/Annotation/AnnotationToolbarViews.swift"; sourceTree = "<group>"; };
 		DCEE9A8C66F544B5958F3FAD /* AnnotationToolbarConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Modules/Annotation/AnnotationToolbarConfiguration.swift"; sourceTree = "<group>"; };
 		F17E20261025000000000001 /* OCRRecognitionPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Modules/OCR/OCRRecognitionPipeline.swift"; sourceTree = "<group>"; };
+		F18A20261229000000000001 /* OCRTableLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Modules/OCR/OCRTableLayout.swift"; sourceTree = "<group>"; };
 		F17D20261023000000000001 /* SensitiveTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SensitiveTextTests.swift"; sourceTree = "<group>"; };
 		EFA900000000000000000010 /* AppIntentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppIntentTests.swift"; sourceTree = "<group>"; };
 		F17C20261023000000000001 /* SensitiveTextDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Modules/Annotation/SensitiveTextDetector.swift"; sourceTree = "<group>"; };
@@ -1087,6 +1091,7 @@
 				EFA300000000000000000005 /* FirrOCRWorker */,
 				DA360DB11E3DF137005C6F6B /* FirrTests */,
 				DA0EE7B7204657830025FC60 /* FirrUITests */,
+				F1AA00000000000000000003 /* Version.xcconfig */,
 				DACCD5822C93605C00BAD74C /* Firr.xctestplan */,
 				DA00992F256411F90030E697 /* LICENSE */,
 				F1AA00000000000000000002 /* THIRD-PARTY-NOTICES */,
@@ -1145,6 +1150,7 @@
 				AAF15993743EC08999023EAC /* OCRMetadata.swift */,
 				877B6626F7213C1276B01B21 /* OCRService.swift */,
 				F17E20261025000000000001 /* OCRRecognitionPipeline.swift */,
+				F18A20261229000000000001 /* OCRTableLayout.swift */,
 				EFA900000000000000000001 /* TranslationService.swift */,
 				EFA30000000000000000000E /* OCRWorkerClient.swift */,
 				EFA30000000000000000000F /* OCRWorkerProtocol.swift */,
@@ -1424,12 +1430,12 @@ en,
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)", "$(SRCROOT)/Firr/Modules/SettingsProcess/SettingsWorker.entitlements", );
+			inputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)", "$(SRCROOT)/Firr/Modules/SettingsProcess/SettingsWorker.entitlements", "$(SRCROOT)/Version.xcconfig", );
 			name = "Embed Settings Worker";
 			outputPaths = ("$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/FirrSettings.app", );
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nFIRR_SETTINGS_APP=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/FirrSettings.app\"\nmkdir -p \"$FIRR_SETTINGS_APP/Contents/MacOS\" \"$FIRR_SETTINGS_APP/Contents/Resources\"\ncp -f \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\n# This copy precedes Xcode's Strip phase, so apply its deployment controls here.\nif [ \"${DEPLOYMENT_POSTPROCESSING:-NO}\" = YES ] && [ \"${STRIP_INSTALLED_PRODUCT:-NO}\" = YES ]; then\n  /usr/bin/xcrun strip -x \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\nfi\n# App Intents, asset catalogs, sound effects, icons, and history-popup-only strings belong to the parent.\n/usr/bin/rsync -a --delete --exclude=Metadata.appintents --exclude=Assets.car --exclude='*.caf' --exclude='*.momd' --exclude='*.icns' --exclude=PreviewItemView.strings \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\" \"$FIRR_SETTINGS_APP/Contents/Resources/\"\ncat > \"$FIRR_SETTINGS_APP/Contents/Info.plist\" <<PLIST\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>FirrSettingsWorker</string>\n<key>CFBundleIdentifier</key><string>${PRODUCT_BUNDLE_IDENTIFIER}.SettingsWorker</string>\n<key>CFBundleName</key><string>Firr</string><key>CFBundleDisplayName</key><string>Firr</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleVersion</key><string>${CURRENT_PROJECT_VERSION:-38}</string>\n<key>CFBundleShortVersionString</key><string>${MARKETING_VERSION:-1.3.5}</string>\n<key>CFBundleDevelopmentRegion</key><string>en</string>\n<key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>\n<key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string>\n</dict></plist>\nPLIST\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = YES ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"${SRCROOT}/Firr/Modules/SettingsProcess/SettingsWorker.entitlements\" \"$FIRR_SETTINGS_APP\"\nfi\n";
+			shellScript = "set -eu\nFIRR_SETTINGS_APP=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/FirrSettings.app\"\nmkdir -p \"$FIRR_SETTINGS_APP/Contents/MacOS\" \"$FIRR_SETTINGS_APP/Contents/Resources\"\ncp -f \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\n# This copy precedes Xcode's Strip phase, so apply its deployment controls here.\nif [ \"${DEPLOYMENT_POSTPROCESSING:-NO}\" = YES ] && [ \"${STRIP_INSTALLED_PRODUCT:-NO}\" = YES ]; then\n  /usr/bin/xcrun strip -x \"$FIRR_SETTINGS_APP/Contents/MacOS/FirrSettingsWorker\"\nfi\n# App Intents, asset catalogs, sound effects, icons, and history-popup-only strings belong to the parent.\n/usr/bin/rsync -a --delete --exclude=Metadata.appintents --exclude=Assets.car --exclude='*.caf' --exclude='*.momd' --exclude='*.icns' --exclude=PreviewItemView.strings \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\" \"$FIRR_SETTINGS_APP/Contents/Resources/\"\ncat > \"$FIRR_SETTINGS_APP/Contents/Info.plist\" <<PLIST\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>FirrSettingsWorker</string>\n<key>CFBundleIdentifier</key><string>${PRODUCT_BUNDLE_IDENTIFIER}.SettingsWorker</string>\n<key>CFBundleName</key><string>Firr</string><key>CFBundleDisplayName</key><string>Firr</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleVersion</key><string>${CURRENT_PROJECT_VERSION}</string>\n<key>CFBundleShortVersionString</key><string>${MARKETING_VERSION}</string>\n<key>CFBundleDevelopmentRegion</key><string>en</string>\n<key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>\n<key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string>\n</dict></plist>\nPLIST\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = YES ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"${SRCROOT}/Firr/Modules/SettingsProcess/SettingsWorker.entitlements\" \"$FIRR_SETTINGS_APP\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1521,6 +1527,7 @@ en,
 				61B5C815E96C374A0658BAC6 /* OCRMetadata.swift in Sources */,
 				AD12D5DEC13A627F6518E4B0 /* OCRService.swift in Sources */,
 				F17E20261025000000000002 /* OCRRecognitionPipeline.swift in Sources */,
+				F18A20261229000000000002 /* OCRTableLayout.swift in Sources */,
 				EFA900000000000000000002 /* TranslationService.swift in Sources */,
 				EFA300000000000000000015 /* OCRWorkerClient.swift in Sources */,
 				EFA300000000000000000016 /* OCRWorkerProtocol.swift in Sources */,
@@ -1666,6 +1673,7 @@ en,
 			EFA300000000000000000013 /* OCRWorkerProtocol.swift in Sources */,
 			EFA300000000000000000014 /* ActionTiming.swift in Worker Sources */,
 			F17E20261025000000000003 /* OCRRecognitionPipeline.swift in Worker Sources */,
+			F18A20261229000000000003 /* OCRTableLayout.swift in Worker Sources */,
 				03AC5A09F4894AF33E9AF1BE /* DiagnosticResourceUsage.swift in Worker Sources */,
 			F17F20261025000000000001 /* SensitiveTextDetector.swift in Worker Sources */,
 			F17F20261025000000000002 /* PrivacyRedactionDetector.swift in Worker Sources */,
@@ -2198,6 +2206,7 @@ en,
 		};
 		DAEE384E1E3DBEB100DD2966 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F1AA00000000000000000003 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -2264,6 +2273,7 @@ en,
 		};
 		DAEE384F1E3DBEB100DD2966 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F1AA00000000000000000003 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -2335,7 +2345,6 @@ en,
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 38;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = DU728CVQA2;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -2350,7 +2359,6 @@ en,
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.thekarchan.Firr;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -2370,7 +2378,6 @@ en,
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 38;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = DU728CVQA2;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -2385,7 +2392,6 @@ en,
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.thekarchan.Firr;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

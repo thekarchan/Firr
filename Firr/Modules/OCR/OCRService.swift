@@ -27,6 +27,10 @@ nonisolated enum OCRService {
     try await OCRWorkerClient.recognize(url: url, languages: languages, id: id, interactive: interactive, visionOnly: visionOnly, lineBreakMode: lineBreakMode)
   }
 
+  @concurrent static func recognizeStructured(url: URL, languages: [String] = [], id: UUID = UUID(), interactive: Bool = true, visionOnly: Bool = false, lineBreakMode: String? = nil) async throws -> OCRRecognizedContent {
+    try await OCRWorkerClient.recognizeStructured(url: url, languages: languages, id: id, interactive: interactive, visionOnly: visionOnly, lineBreakMode: lineBreakMode)
+  }
+
   /// Encoding and file I/O must not block input or result delivery on the main actor.
   @concurrent static func prepare(image: CGImage, at url: URL) async throws {
     try Task.checkCancellation()

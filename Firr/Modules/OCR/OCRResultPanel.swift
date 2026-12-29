@@ -10,8 +10,16 @@ nonisolated enum OCRTextFormatting {
     Preferences[.ocrRemoveLineBreaks] ? cutBreaks(text) : text
   }
 
+  @MainActor static func defaultHTML(text: String, html: String? = nil) -> String? {
+    guard !Preferences[.ocrRemoveLineBreaks] else { return nil }
+    return html ?? OCRTableLayout.html(forTSV: text)
+  }
+
   static func cutBreaks(_ text: String) -> String {
-    let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    let source = text.contains("\t")
+      ? OCRTableLayout.parseTSV(text).flatMap { $0 }.joined(separator: "\n")
+      : text
+    let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     return lines.reduce("") { result, line in
       guard !result.isEmpty else { return line }
       let latin = result.last?.isASCII == true && line.first?.isASCII == true
@@ -47,9 +55,11 @@ nonisolated enum OCRTextFormatting {
   }
 
   let originalText: String
+  let originalHTML: String?
   let isTranslation: Bool
   let targetLanguage: String
   var rawTranslatedText: String?
+  var rawTranslatedHTML: String?
   var translationError: String
   var copiedTarget: CopyTarget
   private(set) var removesBreaks: Bool
@@ -67,29 +77,41 @@ nonisolated enum OCRTextFormatting {
     return OCRTextFormatting.webURL(in: originalText)
   }
   var text: String { removesBreaks ? OCRTextFormatting.cutBreaks(originalText) : originalText }
+  var activeOriginalHTML: String? {
+    removesBreaks ? nil : (originalHTML ?? OCRTableLayout.html(forTSV: originalText))
+  }
   var displayedTranslatedText: String {
     guard let rawTranslatedText else { return "" }
     return removesBreaks ? OCRTextFormatting.cutBreaks(rawTranslatedText) : rawTranslatedText
   }
+  var activeTranslatedHTML: String? {
+    guard !removesBreaks, let rawTranslatedText else { return nil }
+    return rawTranslatedHTML ?? OCRTableLayout.repopulateHTML(originalHTML, translatedTSV: rawTranslatedText)
+  }
   var buttonTitle: String { removesBreaks ? "Add break" : "Cut break" }
   var hasLineBreaks: Bool {
     originalText.rangeOfCharacter(from: .newlines) != nil
+      || originalText.contains("\t")
       || rawTranslatedText?.rangeOfCharacter(from: .newlines) != nil
+      || rawTranslatedText?.contains("\t") == true
   }
 
   init(
     text: String,
+    html: String? = nil,
     copied: Bool,
     isError: Bool = false,
     error: String = "",
     isNotice: Bool = false,
     isTranslation: Bool = false,
     translatedText: String? = nil,
+    translatedHTML: String? = nil,
     translationError: String = "",
     targetLanguage: String = "auto",
     copiedTarget: CopyTarget = .translation
   ) {
     originalText = text
+    originalHTML = html
     removesBreaks = Preferences[.ocrRemoveLineBreaks]
     self.copied = copied
     self.isError = isError
@@ -97,6 +119,7 @@ nonisolated enum OCRTextFormatting {
     self.isNotice = isNotice
     self.isTranslation = isTranslation
     self.rawTranslatedText = translatedText
+    self.rawTranslatedHTML = translatedHTML
     self.translationError = translationError
     self.targetLanguage = targetLanguage
     self.copiedTarget = copiedTarget
@@ -118,18 +141,20 @@ nonisolated enum OCRTextFormatting {
     current = nil
   }
 
-  func show(text: String, copied: Bool, anchor sourceAnchor: CGRect? = nil) {
+  func show(text: String, html: String? = nil, copied: Bool, anchor sourceAnchor: CGRect? = nil) {
     guard !environment.isRunningUnitTests else { return }
     // One result at a time; a newer result replaces the old overlay.
     let anchor = sourceAnchor ?? Self.currentPageFrame()
     current?.close()
-    let panel = OCRResultPanel(text: text, copied: copied, anchor: anchor) { [weak self] in self?.resultDidClose() }
+    let panel = OCRResultPanel(text: text, html: html, copied: copied, anchor: anchor) { [weak self] in self?.resultDidClose() }
     presentResult(panel)
   }
 
   func showTranslation(
     originalText: String,
+    originalHTML: String? = nil,
     translatedText: String?,
+    translatedHTML: String? = nil,
     copied: Bool,
     translationError: String = "",
     targetLanguage: String = "auto",
@@ -140,9 +165,11 @@ nonisolated enum OCRTextFormatting {
     current?.close()
     let panel = OCRResultPanel(
       text: originalText,
+      html: originalHTML,
       copied: copied,
       isTranslation: true,
       translatedText: translatedText,
+      translatedHTML: translatedHTML,
       translationError: translationError,
       targetLanguage: targetLanguage,
       anchor: anchor
@@ -227,12 +254,14 @@ nonisolated enum OCRTextFormatting {
 
   init(
     text: String,
+    html: String? = nil,
     copied: Bool,
     isError: Bool = false,
     error: String = "",
     isNotice: Bool = false,
     isTranslation: Bool = false,
     translatedText: String? = nil,
+    translatedHTML: String? = nil,
     translationError: String = "",
     targetLanguage: String = "auto",
     anchor: CGRect? = nil,
@@ -245,12 +274,14 @@ nonisolated enum OCRTextFormatting {
     self.handleOpenSettings = openSettings
     state = OCRResultDisplayState(
       text: text,
+      html: html,
       copied: copied,
       isError: isError,
       error: error,
       isNotice: isNotice,
       isTranslation: isTranslation,
       translatedText: translatedText,
+      translatedHTML: translatedHTML,
       translationError: translationError,
       targetLanguage: targetLanguage,
       copiedTarget: isTranslation && translatedText != nil ? .translation : .original
@@ -341,7 +372,7 @@ nonisolated enum OCRTextFormatting {
       state.copied = false
       return
     }
-    copyToPasteboard(state.text, target: .original)
+    copyToPasteboard(state.text, html: state.activeOriginalHTML, target: .original)
   }
 
   func setHovered(_ hovered: Bool) {
@@ -354,13 +385,13 @@ nonisolated enum OCRTextFormatting {
   func copyOriginal() {
     guard !isClosed, !state.originalText.isEmpty else { return }
     restartDismissal()
-    copyToPasteboard(state.text, target: .original)
+    copyToPasteboard(state.text, html: state.activeOriginalHTML, target: .original)
   }
 
   func copyTranslation() {
     guard !isClosed, !state.displayedTranslatedText.isEmpty else { return }
     restartDismissal()
-    copyToPasteboard(state.displayedTranslatedText, target: .translation)
+    copyToPasteboard(state.displayedTranslatedText, html: state.activeTranslatedHTML, target: .translation)
   }
 
   func openRecognizedURL(using openURL: (URL) async -> Bool = OCRResultPanel.openInDefaultBrowser) async {
@@ -408,10 +439,15 @@ nonisolated enum OCRTextFormatting {
   func applyViewTranslation(_ translated: String) {
     guard !isClosed, state.isTranslation, state.rawTranslatedText == nil, !translated.isEmpty else { return }
     state.rawTranslatedText = translated
+    state.rawTranslatedHTML = OCRTableLayout.repopulateHTML(state.originalHTML, translatedTSV: translated)
     state.translationError = ""
     restartDismissal()
     do {
-      _ = try History.shared.addText(state.displayedTranslatedText, application: Bundle.main.bundleIdentifier)
+      _ = try History.shared.addText(
+        state.displayedTranslatedText,
+        html: state.activeTranslatedHTML,
+        application: Bundle.main.bundleIdentifier
+      )
       state.error = ""
     } catch {
       state.copied = false
@@ -419,9 +455,9 @@ nonisolated enum OCRTextFormatting {
     }
   }
 
-  private func copyToPasteboard(_ content: String, target: OCRResultDisplayState.CopyTarget) {
+  private func copyToPasteboard(_ content: String, html: String?, target: OCRResultDisplayState.CopyTarget) {
     do {
-      let item = try History.shared.addText(content, application: Bundle.main.bundleIdentifier).item
+      let item = try History.shared.addText(content, html: html, application: Bundle.main.bundleIdentifier).item
       guard Clipboard.shared.copy(item, recordCopy: false) else { throw Clipboard.Failure.cannotCopy }
       state.copied = true
       state.copiedTarget = target
