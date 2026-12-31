@@ -282,6 +282,41 @@ extension NativeApplicationTests {
     #expect(primaryLayer.frame.minX > 0 || primaryLayer.frame.minY > 0)
   }
 
+  @Test(arguments: ["rectangle", "bubble", "tail"], [CGFloat(-45), 345])
+  func draggingAnnotationsPastVerticalEdges(_ part: String, _ y: CGFloat) throws {
+    let session = AnnotationSession(image: try image(width: 420, height: 300))
+    let mark = part == "rectangle"
+      ? AnnotationMark(tool: .rectangle, points: [CGPoint(x: 90, y: 80), CGPoint(x: 270, y: 190)])
+      : session.makeTextBubble(text: "备注", at: CGPoint(x: 150, y: 130))
+    session.add(mark)
+    session.tool = .select
+    session.select(mark.id)
+    let canvas = AnnotationCanvas(session: session, renderer: AnnotationRenderer())
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let before = session.document
+    let start: CGPoint
+    if part == "tail" { start = try #require(mark.editableTailTip) }
+    else if part == "bubble" { start = CGPoint(x: mark.textBubbleRect.midX, y: mark.textBubbleRect.midY) }
+    else { start = CGPoint(x: 135, y: 80) }
+    let end = canvas.viewPoint(CGPoint(x: start.x, y: y))
+    canvas.mouseDown(with: try mouse(.leftMouseDown, canvas.viewPoint(start), canvas: canvas, window: window))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, canvas: canvas, window: window))
+    #expect(session.document == before)
+    canvas.mouseUp(with: try mouse(.leftMouseUp, end, canvas: canvas, window: window))
+    let moved = session.marks[0]
+    let shift = session.imageLayers[0].frame.minY
+    let index = part == "tail" ? 1 : 0
+    #expect(abs(moved.points[index].y - shift - mark.points[index].y - (y - start.y)) < 0.1)
+    #expect(session.bounds.height > 300)
+    #expect(session.bounds.insetBy(dx: -0.01, dy: -0.01).contains(moved.hitBounds))
+    session.undoManager.undo()
+    #expect(session.document == before)
+  }
+
   @Test(arguments: [false, true])
   func canvasExpansionSamplesEachSideAndPreservesColorsOnExportAndReopen(_ vertical: Bool) throws {
     let context = try #require(CGContext(data: nil, width: 120, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
@@ -2671,6 +2706,9 @@ extension NativeApplicationTests {
   }
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func transparentPNGPreviewShowsAnOpaqueDistinctCheckerboard(_ appearanceName: NSAppearance.Name) throws {
+    let previous = Preferences[.translucentPanelBackground]
+    Preferences[.translucentPanelBackground] = false
+    defer { Preferences[.translucentPanelBackground] = previous }
     let context = try #require(CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.setFillColor(NSColor.red.cgColor); context.fill(CGRect(x: 40, y: 24, width: 16, height: 16))
@@ -5001,6 +5039,10 @@ extension NativeApplicationTests {
     #expect(visible.contains(huge) && huge.size == visible.size)
   }
   @Test func screenshotNotExceedingCanvasSizeUsesEditorPanelAnd100PercentZoom() throws {
+    let key = AnnotationWindowController.savedWindowFrameKey
+    let previous = Preferences[key]
+    Preferences[key] = ""
+    defer { Preferences[key] = previous }
     let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let savedFrame = NSWindow.frameRect(
       forContentRect: CGRect(x: 100, y: 100, width: 1000, height: 700),
@@ -5034,9 +5076,10 @@ extension NativeApplicationTests {
     let controller = AnnotationWindowController(session: session) { closed = true }
     defer { controller.close() }
     #expect(session.zoom == 1.0)
-    let contentRect = controller.window?.contentRect(forFrameRect: controller.window?.frame ?? .zero)
-    #expect(contentRect?.size.width == AnnotationWindowPlacement.defaultContentSize.width)
-    #expect(contentRect?.size.height == AnnotationWindowPlacement.defaultContentSize.height)
+    // Placement sizes exclude the title bar, even when the view extends underneath it.
+    let window = try #require(controller.window)
+    let contentRect = NSWindow.contentRect(forFrameRect: window.frame, styleMask: [.titled, .closable, .resizable])
+    #expect(contentRect.size == AnnotationWindowPlacement.defaultContentSize)
   }
   @Test func screenshotExceedingCurrentCanvasAdaptsToCurrentPanelWithFitZoom() throws {
     let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -5085,7 +5128,8 @@ extension NativeApplicationTests {
     defer { controller.window?.close() }
     #expect(session.zoom == 0 && session.pan == .zero)
     let window = try #require(controller.window)
-    #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 900, height: 600))
+    let contentRect = NSWindow.contentRect(forFrameRect: window.frame, styleMask: [.titled, .closable, .resizable])
+    #expect(contentRect.size == CGSize(width: 900, height: 600))
   }
 
   @Test func constrainedScreenUsesFitEvenWhenImageFitsTheNormalMinimum() throws {

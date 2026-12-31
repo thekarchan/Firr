@@ -559,7 +559,7 @@ import UniformTypeIdentifiers
     }
   }
 
-  func drawCanvasOverflow(_ mark: AnnotationMark, image: CGImage, expanded: CGRect, fills: [CanvasExtensionFill],
+  func drawCanvasOverflow(_ marks: [AnnotationMark], image: CGImage, expanded: CGRect, fills: [CanvasExtensionFill],
                           background: AnnotationColor?, in context: CGContext) throws {
     context.saveGState()
     defer { context.restoreGState() }
@@ -567,7 +567,7 @@ import UniformTypeIdentifiers
     context.clip(to: fills.map(\.rect))
     var maskDrawn = false
     var strokedIDs = Set<UUID>()
-    try drawMarks([mark], image: image, in: context, bounds: expanded, spotlightGeo: spotlightGeometry(for: [mark]),
+    try drawMarks(marks, image: image, in: context, bounds: expanded, spotlightGeo: spotlightGeometry(for: marks),
                   spotlightMaskDrawn: &maskDrawn, strokedSpotlightIDs: &strokedIDs)
   }
 

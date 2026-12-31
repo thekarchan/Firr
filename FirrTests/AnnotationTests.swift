@@ -1056,6 +1056,28 @@ extension NativeApplicationTests {
     #expect(path.contains(CGPoint(x: rect.midX, y: rect.midY)))
   }
 
+  @Test func bubbleDragKeepsOneContinuousBodyAroundCorners() {
+    var mark = AnnotationMark(tool: .text, points: [CGPoint(x: 100.35, y: 120.7), .zero], text: "备注", fontSize: 24)
+    mark.textBubble = true
+    let body = mark.textBubbleRect
+    for distance in [0.01, 1, 10, 60, 180] as [CGFloat] {
+      for degree in 0..<360 {
+        let angle = CGFloat(degree) * .pi / 180
+        let tip = CGPoint(x: body.midX + (body.width / 2 + distance) * cos(angle),
+                          y: body.midY + (body.height / 2 + distance) * sin(angle))
+        mark.points[1] = tip
+        let path = mark.textBubblePath
+        var contours = 0
+        path.applyWithBlock { if $0.pointee.type == .moveToPoint { contours += 1 } }
+        guard contours == 1, path.contains(CGPoint(x: body.midX, y: body.midY)),
+              body.union(CGRect(origin: tip, size: .zero)).insetBy(dx: -1, dy: -1).contains(path.boundingBoxOfPath) else {
+          Issue.record("Invalid outline for \(body), \(tip), \(path.boundingBoxOfPath), \(contours) contours")
+          return
+        }
+      }
+    }
+  }
+
   @Test func bubbleTailConnectionIsWiderWhileKeepingItsAttachment() {
     var mark = AnnotationMark(tool: .text, points: [CGPoint(x: 60, y: 60), CGPoint(x: 180, y: 200)], text: "更宽的连接处", fontSize: 30)
     mark.textBubble = true; mark.textBubbleTailAnchor = TextBubbleTailAnchor(edge: .bottom, fraction: 0.5)
@@ -2395,7 +2417,10 @@ extension NativeApplicationTests {
     #expect(session.hasUnsavedChanges && session.undoManager.canUndo)
     session.markExported()
     session.move(first.id, by: CGSize(width: 1000, height: -1000))
-    #expect(session.marks[0].rect.maxX == 240 && session.marks[0].rect.minY == 0)
+    let imageOrigin = session.imageLayers[0].frame.origin
+    #expect(session.marks[0].rect == first.rect.offsetBy(dx: 1000 + imageOrigin.x, dy: -1000 + imageOrigin.y))
+    #expect(session.bounds.contains(session.marks[0].drawingHitBounds))
+    #expect(session.bounds.width > 240 && imageOrigin.y > 0)
     session.undoManager.undo()
     #expect(session.marks == [first] && !session.hasUnsavedChanges)
     session.undoManager.redo()

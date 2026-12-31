@@ -472,7 +472,7 @@ import Observation
     if let point = mark.points.first { mark.imageID = imageLayers.last(where: { $0.frame.contains(point) })?.id }
     var updated = document
     updated.marks.append(mark)
-    guard commitDrawing(updated, containing: mark, name: NSLocalizedString(mark.tool.title, comment: "")) else { return }
+    guard commitDrawing(updated, containing: [mark], name: NSLocalizedString(mark.tool.title, comment: "")) else { return }
     selectedID = mark.id
     selectedIDs = [mark.id]
     selectedImageIDs = []
@@ -480,9 +480,11 @@ import Observation
       lastDrawnShapeID = mark.id
     }
   }
-  func expandedDrawingBounds(for mark: AnnotationMark) throws -> CGRect {
-    guard mark.tool.extendsCanvas, mark.solidRedaction != true else { return bounds }
-    let drawn = mark.drawingHitBounds
+  func expandedDrawingBounds(for marks: [AnnotationMark]) throws -> CGRect {
+    let drawn = marks.reduce(CGRect.null) { $0.union($1.drawingHitBounds) }
+    return try expandedDrawingBounds(containing: drawn)
+  }
+  private func expandedDrawingBounds(containing drawn: CGRect) throws -> CGRect {
     guard !drawn.isNull, !drawn.isInfinite, drawn.minX.isFinite, drawn.minY.isFinite,
           drawn.width.isFinite, drawn.height.isFinite else { throw AnnotationRenderer.Failure.cannotRender }
     if bounds.contains(drawn) { return bounds }
@@ -499,15 +501,20 @@ import Observation
     }
   }
   @discardableResult
-  private func commitDrawing(_ proposed: AnnotationDocument, containing mark: AnnotationMark, name: String) -> Bool {
+  private func commitDrawing(_ proposed: AnnotationDocument, containing marks: [AnnotationMark], name: String) -> Bool {
+    guard !marks.isEmpty, marks.allSatisfy({ $0.tool.extendsCanvas && $0.solidRedaction != true }) else {
+      replaceDocument(proposed, name: name)
+      return true
+    }
     var updated = proposed
     var expandedImage: CGImage?
     let previousGeometry = document.geometry(for: bounds.size)
     let previousScale = displayScale
     do {
-      let expanded = try expandedDrawingBounds(for: mark)
-      if mark.tool.extendsCanvas, mark.solidRedaction != true, let crop = updated.crop, !crop.contains(mark.drawingHitBounds) {
-        let retained = crop.union(mark.drawingHitBounds).integral.intersection(expanded)
+      let drawn = marks.reduce(CGRect.null) { $0.union($1.drawingHitBounds) }
+      let expanded = try expandedDrawingBounds(containing: drawn)
+      if let crop = updated.crop, !crop.contains(drawn) {
+        let retained = crop.union(drawn).integral.intersection(expanded)
         updated.crop = retained == expanded ? nil : retained
       }
       if expanded != bounds {
@@ -707,7 +714,8 @@ import Observation
     let updated = movingSelectionDocument(by: delta)
     do { try AnnotationRenderer.validateSize(updated.canvasSize ?? bounds.size) }
     catch { message = error.localizedDescription; return }
-    replaceDocument(updated, name: NSLocalizedString("Move selection", comment: ""))
+    let moved = selectedImageIDs.isEmpty ? updated.marks.filter { selectedMarkIDs.contains($0.id) } : []
+    commitDrawing(updated, containing: moved, name: NSLocalizedString("Move selection", comment: ""))
   }
   @discardableResult func nudgeSelection(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
     guard tool == .select, !isEditingAnnotation,
@@ -739,8 +747,8 @@ import Observation
       updated.canvasSize = expandedSize(for: updated.layers)
     }
     var markDelta = selectedImageIDs.isEmpty ? delta : imageDelta
-    if selectedImageIDs.isEmpty {
-      let rects = marks.filter { selectedMarkIDs.contains($0.id) }.map(\.rect)
+    if selectedImageIDs.isEmpty, selectedMarks.contains(where: { !$0.tool.extendsCanvas || $0.solidRedaction == true }) {
+      let rects = selectedMarks.map(\.rect)
       if let rect = rects.reduce(nil as CGRect?, { $0?.union($1) ?? $1 }) {
         markDelta = CGSize(width: min(max(delta.width, -rect.minX), bounds.maxX - rect.maxX), height: min(max(delta.height, -rect.minY), bounds.maxY - rect.maxY))
       }
@@ -1630,7 +1638,8 @@ import Observation
     let imageIDs = Set(selectedImageIDs.compactMap { ids[$0] })
     let markIDs = Set(marks.compactMap { ids[$0.id] })
     sourceImages = duplicatedImageSources(identifiers: ids)
-    replaceDocument(updated, name: NSLocalizedString("Duplicate editable objects", comment: ""))
+    let copies = imageIDs.isEmpty ? updated.marks.filter { markIDs.contains($0.id) } : []
+    guard commitDrawing(updated, containing: copies, name: NSLocalizedString("Duplicate editable objects", comment: "")) else { return }
     selectedImageIDs = imageIDs; selectedIDs = markIDs; selectedID = markIDs.count == 1 ? markIDs.first : nil
     selectionRegion = nil
   }
@@ -1795,7 +1804,7 @@ import Observation
     if updated.marks[index].isTextBubble {
       updated.marks[index].textBubbleTailAnchor = nil
     }
-    var tip = updated.marks[index].rotatedPoint(clamped(point), inverse: true)
+    var tip = updated.marks[index].rotatedPoint(updated.marks[index].isTextBubble ? point : clamped(point), inverse: true)
     if updated.marks[index].tool == .step { tip = updated.marks[index].constrainedStepTail(to: tip) }
     if updated.marks[index].points.count == 1 { updated.marks[index].points.append(tip) }
     else { updated.marks[index].points[1] = tip }
@@ -1821,7 +1830,8 @@ import Observation
     guard point.x.isFinite, point.y.isFinite else { return }
     let updated = tailDocument(for: id, to: point)
     guard updated != document else { return }
-    replaceDocument(updated, name: NSLocalizedString("Move selection", comment: ""))
+    let bubble = updated.marks.filter { $0.id == id && $0.isTextBubble }
+    guard commitDrawing(updated, containing: bubble, name: NSLocalizedString("Move selection", comment: "")) else { return }
     if let mark = marks.first(where: { $0.id == id && $0.tool == .step }), let tip = mark.stepTailTip {
       let center = mark.rotationCenter
       let angle = atan2(Double(tip.y - center.y), Double(tip.x - center.x))
@@ -1964,7 +1974,7 @@ import Observation
       updated.marks[i].points[1].x += delta.dx
       updated.marks[i].points[1].y += delta.dy
     }
-    commitDrawing(updated, containing: updated.marks[i], name: NSLocalizedString("Edit text", comment: ""))
+    commitDrawing(updated, containing: [updated.marks[i]], name: NSLocalizedString("Edit text", comment: ""))
   }
   private func transformImage(
     width: Int,

@@ -1049,7 +1049,9 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     if (a.x - base.x) * normal.dx + (a.y - base.y) * normal.dy < 0 {
       normal = CGVector(dx: -normal.dx, dy: -normal.dy)
     }
-    let bow = min(max(0, desiredHalf - half * normalRatio), length * 0.2)
+    let compensation = min(max(0, desiredHalf - half * normalRatio), length * 0.2)
+    // Keep automatic tails outside their attachment edge as the tip approaches the body.
+    let bow = textBubbleTailAnchor == nil ? min(compensation, length * normalRatio * 0.5) : compensation
     let tail = CGMutablePath(); tail.move(to: a)
     func sidePoint(from root: CGPoint, toward tip: CGPoint, at t: CGFloat, sign: CGFloat) -> CGPoint {
       let offset = 2 * t * (1 - t) * bow * sign
@@ -1072,8 +1074,7 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
     func appendContour() {
       guard vertices.count >= 3 else { vertices = []; return }
       if vertices.last == vertices.first { vertices.removeLast() }
-      let last = vertices[vertices.count - 1], first = vertices[0]
-      rounded.move(to: CGPoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2))
+      var started = false
       for i in vertices.indices {
         let previous = vertices[(i + vertices.count - 1) % vertices.count]
         let vertex = vertices[i], next = vertices[(i + 1) % vertices.count]
@@ -1088,10 +1089,16 @@ nonisolated struct AnnotationMark: Codable, Equatable, Identifiable, Sendable {
         // Reserve most of a short body-to-tail segment for the original body corner.
         let share: CGFloat = isBodyCorner ? 0.85 : 0.15
         let isTailTip = hypot(vertex.x - tip.x, vertex.y - tip.y) < 0.01
-        let tangentLength = isTailTip ? min(fontSize * 0.1, half * 0.4) : min(pl, nl) * share
-        let fillet = min(requested, tangentLength * tan(acos(cosine) / 2))
-        if abs(p.dx * n.dy - p.dy * n.dx) < 0.001 || fillet < 0.001 { rounded.addLine(to: vertex) }
-        else { rounded.addArc(tangent1End: vertex, tangent2End: next, radius: fillet) }
+        // Bound both tangents to their own segments. Inferring the incoming direction
+        // from the previous arc can send a nearly collinear join far outside the bubble.
+        let limit = min(pl, nl) * share
+        let tangentLength = isTailTip ? min(limit, fontSize * 0.1, half * 0.4) : limit
+        let distance = min(tangentLength, requested / max(0.000001, tan(acos(cosine) / 2)))
+        let entry = CGPoint(x: vertex.x + p.dx * distance / pl, y: vertex.y + p.dy * distance / pl)
+        let exit = CGPoint(x: vertex.x + n.dx * distance / nl, y: vertex.y + n.dy * distance / nl)
+        if started { rounded.addLine(to: entry) }
+        else { rounded.move(to: entry); started = true }
+        rounded.addQuadCurve(to: exit, control: vertex)
       }
       rounded.closeSubpath(); vertices = []
     }

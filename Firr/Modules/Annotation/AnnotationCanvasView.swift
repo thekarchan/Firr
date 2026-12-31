@@ -378,8 +378,11 @@ struct AnnotationCanvasView: NSViewRepresentable {
     CGPoint(x: imageRect.minX + (point.x - geometry.crop.minX + geometry.inset) * scale,
             y: imageRect.minY + (point.y - geometry.crop.minY + geometry.inset) * scale)
   }
+  private func canvasPoint(for event: NSEvent) -> CGPoint {
+    canvasPoint(convert(event.locationInWindow, from: nil))
+  }
   private func imagePoint(_ event: NSEvent) -> CGPoint {
-    session.clamped(canvasPoint(convert(event.locationInWindow, from: nil)))
+    session.clamped(canvasPoint(for: event))
   }
   func rotationHandlePoints(for rect: CGRect) -> [CGPoint] {
     let corners: [(CGPoint, CGFloat, CGFloat)] = [
@@ -478,7 +481,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
     return ColorSampling.hex(image: source, point: pixel)
   }
   private func drawingPoint(_ event: NSEvent) -> CGPoint {
-    let raw = canvasPoint(convert(event.locationInWindow, from: nil))
+    let raw = canvasPoint(for: event)
     let point = draft?.tool.extendsCanvas == true || rulerPreview != nil ? raw : session.clamped(raw)
     guard let draft, let start = draft.points.first, event.modifierFlags.contains(.shift) else { return point }
     return session.constrainedDrawingPoint(point, from: start, tool: draft.tool, allowsCanvasExpansion: draft.tool.extendsCanvas)
@@ -539,9 +542,9 @@ struct AnnotationCanvasView: NSViewRepresentable {
   private func movementDelta(with event: NSEvent) -> CGSize {
     guard !session.selectedImageIDs.isEmpty else {
       alignmentGuides = []
-      return dragDelta(to: imagePoint(event), modifiers: event.modifierFlags)
+      return dragDelta(to: canvasPoint(for: event), modifiers: event.modifierFlags)
     }
-    let point = canvasPoint(convert(event.locationInWindow, from: nil))
+    let point = canvasPoint(for: event)
     let delta = dragDelta(to: point, modifiers: event.modifierFlags)
     guard hypot(delta.width, delta.height) * scale > 3 else { alignmentGuides = []; return .zero }
     let locked = event.modifierFlags.contains(.shift)
@@ -843,7 +846,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
     }
     if let press = markMovePress {
       if session.revision != press.revision { cancelMarkMovePress(); return }
-      moveDelta = dragDelta(to: imagePoint(event), modifiers: event.modifierFlags)
+      moveDelta = dragDelta(to: canvasPoint(local), modifiers: event.modifierFlags)
       needsDisplay = true; return
     }
     if let start = panStart {
@@ -873,7 +876,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
       moveDelta = dragDelta(to: point, modifiers: event.modifierFlags); needsDisplay = true; return
     }
     if tailID != nil {
-      tailPoint = point
+      tailPoint = canvasPoint(local)
       Self.shapeNodeCursor.set()
       needsDisplay = true; return
     }
@@ -912,7 +915,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
   override func mouseUp(with event: NSEvent) {
     session.sensitiveInteraction(began: false)
     if let press = markMovePress {
-      let delta = dragDelta(to: imagePoint(event), modifiers: event.modifierFlags)
+      let delta = dragDelta(to: canvasPoint(for: event), modifiers: event.modifierFlags)
       let shouldMove = session.revision == press.revision && session.selectedMarkIDs == [press.id]
       let didDrag = hypot(delta.width, delta.height) * scale > 3
       cancelMarkMovePress()
@@ -983,7 +986,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
       needsDisplay = true; return
     }
     if let id = tailID {
-      session.moveStepTail(id, to: imagePoint(event))
+      session.moveStepTail(id, to: canvasPoint(for: event))
       tailID = nil; tailPoint = nil
       Self.cursor(for: session.tool).set(); window?.invalidateCursorRects(for: self)
       needsDisplay = true; return
@@ -1610,9 +1613,16 @@ struct AnnotationCanvasView: NSViewRepresentable {
       catch { session.message = error.localizedDescription }
     }
     context.translateBy(x: geometry.inset - geometry.crop.minX, y: geometry.inset - geometry.crop.minY)
-    if let mark = draft ?? rulerPreview,
-       let expanded = try? session.expandedDrawingBounds(for: mark), expanded != session.bounds {
-      try? renderer.drawCanvasOverflow(mark, image: session.image, expanded: expanded, fills: session.drawingExtensionFills(to: expanded),
+    let overflow: [AnnotationMark]
+    if let mark = draft ?? rulerPreview { overflow = [mark] }
+    else if let tailID { overflow = document.marks.filter { $0.id == tailID && $0.isTextBubble } }
+    else if movingID != nil, session.selectedImageIDs.isEmpty {
+      let ids = isDuplicating ? Set(duplicationIDs?.values ?? [:].values) : session.selectedMarkIDs
+      overflow = document.marks.filter { ids.contains($0.id) }
+    } else { overflow = [] }
+    if !overflow.isEmpty, overflow.allSatisfy({ $0.tool.extendsCanvas && $0.solidRedaction != true }),
+       let expanded = try? session.expandedDrawingBounds(for: overflow), expanded != session.bounds {
+      try? renderer.drawCanvasOverflow(overflow, image: session.image, expanded: expanded, fills: session.drawingExtensionFills(to: expanded),
                                        background: document.background, in: context)
     }
     if !alignmentGuides.isEmpty {
@@ -1653,7 +1663,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
       context.restoreGState()
     }
     if let bubble = currentEditingBubble(includePlaceholder: true) {
-      if let expanded = try? session.expandedDrawingBounds(for: bubble), expanded != session.bounds {
+      if let expanded = try? session.expandedDrawingBounds(for: [bubble]), expanded != session.bounds {
         AnnotationRenderer.drawCanvasExtensionFills(session.drawingExtensionFills(to: expanded), background: document.background, in: context)
       }
       let body = editingBubbleBodyRect(for: bubble)
